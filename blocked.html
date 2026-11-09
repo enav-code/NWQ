@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Website blocked</title>
+    <style>
+      body {
+        color: #202124;
+        font: 16px/1.5 system-ui, sans-serif;
+        margin: 12vh auto;
+        max-width: 560px;
+        padding: 0 24px;
+      }
+
+      main {
+        border: 1px solid #dadce0;
+        border-radius: 12px;
+        padding: 28px;
+      }
+
+      h1 {
+        margin-top: 0;
+      }
+
+      a {
+        color: #1a73e8;
+      }
+
+      button {
+        background: #1a73e8;
+        border: 0;
+        border-radius: 6px;
+        color: white;
+        cursor: pointer;
+        font: inherit;
+        padding: 9px 14px;
+      }
+
+      .muted {
+        color: #5f6368;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Website blocked</h1>
+      <p id="blocked-message">This website is on your dashboard blocklist.</p>
+      <p id="blocked-target" class="muted"></p>
+      <p class="muted">After you unblock the site in the dashboard, the extension will return this tab to the original page. You can also try it again below.</p>
+      <p><button id="open-original" type="button" hidden>Open original website</button></p>
+      <p><a href="dashboard.html">Open dashboard</a></p>
+    </main>
+    <script src="page-runtime.js"></script>
+  </body>
+</html>

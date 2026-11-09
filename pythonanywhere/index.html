@@ -1,0 +1,927 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Focus Desk - Live session</title>
+  <style>
+    :root {
+      color: #17212b;
+      background: #f4f7fb;
+      font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --navy: #183348;
+      --navy-soft: #24455f;
+      --blue: #1769aa;
+      --line: #dce3ea;
+      --muted: #647384;
+      --green: #14834b;
+      --red: #b3261e;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--blue); }
+    .app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+    .sidebar { background: var(--navy); color: #fff; display: flex; flex-direction: column; padding: 20px 12px; }
+    .brand { font-size: 19px; font-weight: 750; padding: 3px 12px 26px; }
+    .workspace-label { color: #c4d2de; font-size: 11px; font-weight: 700; letter-spacing: .1em; padding: 0 13px 10px; text-transform: uppercase; }
+    .nav { display: grid; gap: 5px; }
+    .nav button { background: transparent; border: 0; border-radius: 7px; color: #dce8f1; display: flex; gap: 12px; padding: 11px 13px; text-align: left; }
+    .nav button:hover, .nav button[aria-current="location"] { background: var(--navy-soft); color: #fff; }
+    .nav-count { background: #ffffff24; border-radius: 20px; font-size: 11px; margin-left: auto; min-width: 22px; padding: 2px 6px; text-align: center; }
+    .sidebar-note { border-top: 1px solid #ffffff24; color: #cad7e2; font-size: 12px; margin-top: auto; padding: 15px 12px 0; }
+    .shell { min-width: 0; }
+    .topbar { align-items: center; background: #fff; border-bottom: 1px solid var(--line); display: flex; height: 58px; justify-content: space-between; padding: 0 30px; }
+    .muted, .connection { color: var(--muted); }
+    .connection { align-items: center; display: inline-flex; gap: 7px; }
+    .dot { background: #b98222; border-radius: 50%; display: inline-block; height: 8px; width: 8px; }
+    .dot.online { background: var(--green); }
+    main { margin: 0 auto; max-width: 1500px; padding: 27px 30px 48px; }
+    .page-heading { align-items: flex-start; display: flex; justify-content: space-between; gap: 20px; }
+    h1 { font-size: 26px; line-height: 1.2; margin: 0; }
+    h2 { font-size: 17px; margin: 0; }
+    h3 { font-size: 14px; margin: 0; }
+    p { margin: 8px 0 0; }
+    .toolbar { align-items: center; border-bottom: 1px solid var(--line); display: flex; gap: 7px; margin-top: 24px; overflow-x: auto; }
+    .toolbar button { background: transparent; border: 0; border-bottom: 2px solid transparent; color: #546372; padding: 12px 15px 11px; white-space: nowrap; }
+    .toolbar button[aria-current="location"] { border-color: var(--blue); color: var(--blue); font-weight: 650; }
+    .toolbar .refresh { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 7px auto; padding: 7px 11px; }
+    .stats { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 21px 0; }
+    .stat, .panel, .screen-card, .capture-panel { background: #fff; border: 1px solid var(--line); border-radius: 9px; }
+    .stat { padding: 14px 16px; }
+    .stat-label, .stat-foot { color: var(--muted); font-size: 12px; }
+    .stat-value { font-size: 21px; font-weight: 700; margin-top: 4px; }
+    .stat-foot { font-size: 11px; margin-top: 3px; }
+    .view { display: block; scroll-margin-top: 18px; }
+    .view + .view { border-top: 1px solid var(--line); margin-top: 32px; padding-top: 10px; }
+    .view.active { display: block; }
+    .view-heading { align-items: end; display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; margin: 24px 0 14px; }
+    .view-heading p, .hint { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .view-actions, .form-row { align-items: center; display: flex; flex-wrap: wrap; gap: 9px; }
+    .screen-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+    .screen-card { min-width: 0; overflow: hidden; }
+    .screen-card-head, .screen-card-foot { padding: 10px 12px; }
+    .screen-title { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .screen-preview { align-items: center; aspect-ratio: 16 / 9; background: #e9eef3; color: var(--muted); display: flex; justify-content: center; overflow: hidden; }
+    .screen-preview img { height: 100%; object-fit: cover; width: 100%; }
+    .screen-preview.placeholder { padding: 18px; text-align: center; }
+    .blocked-preview { align-items: center; background: #fff3f1; color: var(--red); flex-direction: column; gap: 8px; padding: 18px; text-align: center; }
+    .blocked-preview strong { font-size: 15px; }
+    .blocked-preview span { color: #6d3330; overflow-wrap: anywhere; }
+    .screen-card-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+    .screen-card-actions .screen-domain { flex: 1 1 150px; }
+    .screen-card-status { color: var(--muted); font-size: 12px; min-height: 1.4em; padding: 0 12px 8px; }
+    .screen-card-status.error { color: var(--red); }
+    .screen-domain { display: block; font-size: 12px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .empty { background: #fff; border: 1px dashed #cbd6df; border-radius: 9px; color: var(--muted); padding: 30px 20px; text-align: center; }
+    .activity-list { display: grid; margin-top: 15px; }
+    .activity-item { align-items: start; background: #fff; border: 1px solid var(--line); display: flex; gap: 14px; padding: 16px; }
+    .activity-item + .activity-item { border-top: 0; }
+    .activity-mark { background: #e7f0f8; border-radius: 50%; color: var(--blue); flex: 0 0 32px; height: 32px; line-height: 32px; text-align: center; }
+    .activity-time { color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .notice { background: #eef5fb; border: 1px solid #d5e5f2; border-radius: 8px; color: #40596e; font-size: 13px; margin-top: 16px; padding: 12px 14px; }
+    .capture-panel { overflow: hidden; }
+    .capture-heading { align-items: center; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; padding: 14px 16px; }
+    .capture-image { align-items: center; background: #e8edf2; display: flex; height: min(70vh, 760px); justify-content: center; min-height: 180px; }
+    .capture-image img { display: block; height: 100%; object-fit: contain; width: 100%; }
+    .capture-image .blocked-preview { height: 100%; width: 100%; }
+    .capture-meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; padding: 11px 16px; }
+    .capture-meta.error { color: var(--red); }
+    .block-layout { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.1fr) minmax(280px, .9fr); }
+    .panel { padding: 18px; }
+    .block-form { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 15px; }
+    .block-form input { background: #fff; border: 1px solid #bac7d2; border-radius: 6px; flex: 1 1 240px; min-width: 0; padding: 9px 10px; }
+    .primary, .secondary, .danger { border: 1px solid var(--line); border-radius: 6px; padding: 8px 11px; }
+    .primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .secondary { background: #fff; color: #263746; }
+    .danger { background: #fff; color: var(--red); }
+    .block-list { list-style: none; margin: 10px 0 0; padding: 0; }
+    .block-list li { align-items: center; border-top: 1px solid #e8edf1; display: flex; gap: 10px; justify-content: space-between; overflow-wrap: anywhere; padding: 10px 0; }
+    .status-message { color: var(--muted); min-height: 1.4em; }
+    .status-message.error { color: var(--red); }
+    .rule-pill { background: #fff3d8; border-radius: 99px; color: #775315; font-size: 11px; padding: 3px 8px; }
+    .rule-pill.online { background: #e7f5ed; color: #17683f; }
+    @media (max-width: 760px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { padding: 12px; }
+      .brand { padding-bottom: 12px; }
+      .workspace-label, .sidebar-note { display: none; }
+      .nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .nav button { align-items: center; flex-direction: column; gap: 4px; padding: 9px 4px; text-align: center; }
+      .nav-count { margin-left: 0; }
+      main { padding: 20px 14px 35px; }
+      .topbar { padding: 0 16px; }
+      .stats { gap: 7px; grid-template-columns: 1fr; }
+      .block-layout { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">Focus Desk</div>
+      <div class="workspace-label">Live session</div>
+      <nav class="nav" aria-label="Dashboard sections">
+        <button type="button" data-view="screens" aria-current="location">▦ <span>Screens</span><span class="nav-count" id="screen-count">0</span></button>
+        <button type="button" data-view="activity">◷ <span>Activity</span></button>
+        <button type="button" data-view="captures">▣ <span>Screenshots</span></button>
+        <button type="button" data-view="blocked">◉ <span>Website rules</span><span class="nav-count" id="blocked-nav-count">0</span></button>
+      </nav>
+      <div class="sidebar-note">Remote rules apply on the connected computer when its extension next checks in.</div>
+    </aside>
+    <div class="shell">
+      <header class="topbar">
+        <span id="last-sync" class="muted">Waiting for the extension…</span>
+        <span class="connection"><i id="connection-dot" class="dot"></i><span id="connection-text">Waiting for extension</span></span>
+      </header>
+      <main>
+        <div class="page-heading">
+          <div><h1>Live session</h1><p class="hint">Remote viewer and website rules for the connected extension.</p></div>
+        </div>
+        <div class="toolbar" role="navigation" aria-label="Jump to dashboard section">
+          <button type="button" data-view="screens" aria-current="location">Screens</button>
+          <button type="button" data-view="activity">Activity</button>
+          <button type="button" data-view="captures">Screenshots</button>
+          <button type="button" data-view="blocked">Website rules</button>
+          <button class="refresh secondary" id="refresh" type="button">Refresh</button>
+        </div>
+        <div class="stats">
+          <article class="stat"><div class="stat-label">Open web tabs</div><div class="stat-value" id="tab-stat">0</div><div class="stat-foot">HTTP and HTTPS tabs synced</div></article>
+          <article class="stat"><div class="stat-label">Latest screenshot</div><div class="stat-value" id="screenshot-stat">Waiting</div><div class="stat-foot" id="screenshot-time">No screenshot yet</div></article>
+          <article class="stat"><div class="stat-label">Website rules</div><div class="stat-value" id="rules-stat">0</div><div class="stat-foot">Domains on the remote blocklist</div></article>
+        </div>
+        <section class="view active" id="view-screens">
+          <div class="view-heading"><div><h2>Connected screens</h2><p>Tabs reported by the extension.</p></div></div>
+          <div class="screen-grid" id="screen-grid"></div>
+        </section>
+        <section class="view" id="view-activity">
+          <div class="view-heading"><div><h2>Session activity</h2><p>Current connection and remote rule application status.</p></div></div>
+          <div class="activity-list" id="activity-list"></div>
+          <div class="notice">Only the latest tabs and screenshot are stored. Tab titles, URLs, and screenshots may contain sensitive information.</div>
+        </section>
+        <section class="view" id="view-captures">
+          <div class="view-heading">
+            <div><h2>Latest screenshot</h2><p>The extension captures the visible browser tab only.</p></div>
+            <button class="primary" id="block-captured-site" type="button" disabled>Block this website</button>
+          </div>
+          <div class="capture-panel">
+            <div class="capture-heading"><h3 id="capture-title">Waiting for a screenshot</h3><span class="muted">Auto-refreshing</span></div>
+            <div class="capture-image" id="capture-image"><div class="empty">No screenshot received.</div></div>
+            <div class="capture-meta" id="capture-meta">Screenshots are not retained as a history.</div>
+          </div>
+        </section>
+        <section class="view" id="view-blocked">
+          <div class="view-heading"><div><h2>Website rules</h2><p>Changes usually apply within a couple of seconds while the extension is open.</p></div></div>
+          <div class="panel" style="margin-bottom:16px">
+            <h3>Connected extensions</h3>
+            <p class="hint">Approve a pending browser to allow it to send reports and receive website rules. Revoking a browser immediately invalidates its access token.</p>
+            <ul id="device-list" class="block-list"></ul>
+            <p id="device-status" class="status-message" role="status" aria-live="polite"></p>
+          </div>
+          <div class="panel" style="margin-bottom:16px">
+            <h3>Rule application status</h3>
+            <p id="rule-status" class="status-message">Waiting for extension status.</p>
+          </div>
+          <div class="block-layout">
+            <div class="panel">
+              <h3>Add a blocked website</h3>
+              <p class="hint">HTTP/HTTPS and FTP entries block the whole site. A file:// entry blocks that exact local file. Protected browser pages cannot be blocked.</p>
+              <form id="block-form" class="block-form">
+                <input id="domain-input" type="text" placeholder="example.com, ftp://host, or file:///C:/path/page.html" maxlength="4096" aria-label="Website or URL" required>
+                <button class="primary" type="submit">Block website</button>
+              </form>
+              <p id="block-status" class="status-message" role="status" aria-live="polite"></p>
+            </div>
+            <div class="panel"><h3>Blocked websites <span class="muted" id="blocked-count"></span></h3><ul id="blocked-sites" class="block-list"></ul></div>
+          </div>
+          <div class="panel" style="margin-top:16px">
+            <h3>Saved scenes</h3>
+            <p class="hint">Save these rules as a scene, apply it later, or unapply to restore the previous rules.</p>
+            <form id="scene-form" class="block-form">
+              <input id="scene-name-input" type="text" maxlength="60" placeholder="Scene name (e.g. Study time)" aria-label="Scene name" required>
+              <button class="primary" type="submit">Save current rules</button>
+            </form>
+            <p id="scene-status" class="status-message" role="status" aria-live="polite"></p>
+            <ul id="scenes-list" class="block-list"></ul>
+          </div>
+          <div class="notice">Remote rules are applied to the connected browser extension. The user of that computer should know that this site can change their website-blocking rules.</div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script>
+    const state = { tabs: [], blockedSites: [], scenes: [], devices: [], activeScene: null, lastUpdated: null, screenshotUpdated: null, screenshotTab: null, extensionStatus: [], rulesRevision: 0, appliedRulesRevision: 0 };
+    const LIVE_REFRESH_INTERVAL_MS = 1000;
+    const VIEWER_REQUEST_TIMEOUT_MS = 8000;
+    const REMOTE_POLICY_MESSAGE_TYPE = "personal-dashboard:remote-policy";
+    const viewNames = { screens: "Screens", activity: "Activity", captures: "Screenshots", blocked: "Website rules" };
+    let refreshBusy = false;
+    let refreshTimer;
+    let lastScreenshot = null;
+    let screenshotImage = null;
+    let lastTabsSignature = null;
+    let lastRulesSignature = null;
+    let lastScenesSignature = null;
+    let lastDevicesSignature = null;
+    let lastPublishedPolicy = "";
+    let lastActivityKey = "";
+
+    async function api(path, options = {}) {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), VIEWER_REQUEST_TIMEOUT_MS);
+      try {
+        const response = await fetch(path, {
+          ...options,
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: options.body
+            ? { "Content-Type": "application/json", ...options.headers }
+            : options.headers,
+          signal: options.signal || controller.signal
+        });
+        const result = response.status === 204 ? {} : await response.json();
+        if (!response.ok) throw new Error(result.error || `Request failed (HTTP ${response.status}).`);
+        return result;
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new Error("The viewer request timed out. Retrying automatically.");
+        }
+        throw error;
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+
+    function safeHttpUrl(value) {
+      try {
+        const url = new URL(value);
+        return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function safeDomain(value) {
+      const url = new URL(value);
+      if (url.username || url.password) throw new Error();
+      if (url.protocol === "file:") {
+        if ((url.hostname && url.hostname !== "localhost") || !url.pathname) throw new Error();
+        url.hash = "";
+        url.hostname = "";
+        return url.href;
+      }
+      if (url.protocol === "ftp:") return `ftp://${url.host}`;
+      if (["http:", "https:"].includes(url.protocol) && url.hostname) {
+        return url.hostname.toLowerCase().replace(/\.$/, "");
+      }
+      throw new Error();
+    }
+
+    function switchView(name) {
+      if (!viewNames[name]) return;
+      document.querySelectorAll(".view").forEach((view) => view.classList.toggle("active", view.id === `view-${name}`));
+      document.querySelectorAll("[data-view]").forEach((button) => {
+        const active = button.dataset.view === name;
+        if (button.matches(".nav button")) {
+          if (active) button.setAttribute("aria-current", "location");
+          else button.removeAttribute("aria-current");
+        }
+        if (button.matches(".toolbar button")) {
+          if (active) button.setAttribute("aria-current", "location");
+          else button.removeAttribute("aria-current");
+        }
+      });
+      document.getElementById(`view-${name}`).scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function matchingBlockedSite(value) {
+      const safeUrl = safeHttpUrl(value);
+      if (!safeUrl) return null;
+      const hostname = new URL(safeUrl).hostname.toLowerCase().replace(/\.$/, "");
+      return state.blockedSites.find((site) => {
+        if (typeof site !== "string" || site.includes("://")) return false;
+        const domain = site.toLowerCase().replace(/\.$/, "");
+        return domain && (hostname === domain || hostname.endsWith(`.${domain}`));
+      }) || null;
+    }
+
+    function canonicalHttpUrl(value) {
+      const safeUrl = safeHttpUrl(value);
+      if (!safeUrl) return null;
+      const url = new URL(safeUrl);
+      url.hash = "";
+      return url.href;
+    }
+
+    function appendBlockedPreview(preview, site) {
+      preview.className = "screen-preview blocked-preview";
+      preview.dataset.blockedSite = site;
+      const title = document.createElement("strong");
+      title.textContent = "Website blocked";
+      const domain = document.createElement("span");
+      domain.textContent = site;
+      const button = document.createElement("button");
+      button.className = "danger";
+      button.type = "button";
+      button.textContent = "Unblock";
+      button.dataset.unblock = site;
+      preview.replaceChildren(title, domain, button);
+    }
+
+    function renderTabs() {
+      const grid = document.getElementById("screen-grid");
+      document.getElementById("tab-stat").textContent = String(state.tabs.length);
+      document.getElementById("screen-count").textContent = String(state.tabs.length);
+      const screenshotUrl = canonicalHttpUrl(state.screenshotTab?.url);
+      const screenshotSite = matchingBlockedSite(state.screenshotTab?.url);
+      const tabs = [...state.tabs];
+      if (screenshotSite && !tabs.some((tab) => canonicalHttpUrl(tab.url) === screenshotUrl)) {
+        tabs.unshift(state.screenshotTab);
+      }
+      const signature = JSON.stringify([
+        tabs,
+        Boolean(state.screenshotUpdated),
+        screenshotUrl,
+        screenshotSite,
+        state.blockedSites
+      ]);
+      if (signature === lastTabsSignature) {
+        const screenshotCard = [...grid.querySelectorAll(".screen-card")]
+          .find((card) => canonicalHttpUrl(card.dataset.tabUrl) === screenshotUrl);
+        const screenshot = screenshotCard?.querySelector(".screen-preview img");
+        if (screenshot && screenshot.dataset.captureKey !== state.screenshotUpdated) {
+          screenshot.dataset.captureKey = state.screenshotUpdated;
+          screenshot.src = `/latest-screenshot?t=${encodeURIComponent(state.screenshotUpdated)}`;
+        }
+        return;
+      }
+      lastTabsSignature = signature;
+      grid.replaceChildren();
+      if (!tabs.length) {
+        grid.className = "empty";
+        grid.textContent = "Waiting for the extension to report tabs.";
+        return;
+      }
+      grid.className = "screen-grid";
+      const fragment = document.createDocumentFragment();
+      for (const tab of tabs) {
+        const card = document.createElement("article");
+        card.className = "screen-card";
+        card.dataset.tabUrl = tab.url || "";
+        const head = document.createElement("div");
+        head.className = "screen-card-head";
+        const title = document.createElement("div");
+        title.className = "screen-title";
+        title.textContent = tab.title || "(Untitled tab)";
+        head.append(title);
+        const preview = document.createElement("div");
+        preview.className = "screen-preview placeholder";
+        const safeUrl = safeHttpUrl(tab.url);
+        const blockedSite = matchingBlockedSite(tab.url);
+        const isLatestScreenshot = Boolean(
+          state.screenshotUpdated
+          && screenshotUrl
+          && canonicalHttpUrl(tab.url) === screenshotUrl
+        );
+        if (blockedSite) {
+          appendBlockedPreview(preview, blockedSite);
+        } else if (isLatestScreenshot) {
+          preview.classList.remove("placeholder");
+          const image = document.createElement("img");
+          image.src = `/latest-screenshot?t=${encodeURIComponent(state.screenshotUpdated)}`;
+          image.dataset.captureKey = state.screenshotUpdated;
+          image.alt = `Latest visible-tab screenshot of ${tab.title || tab.url}`;
+          preview.append(image);
+        } else {
+          preview.textContent = "Screenshots are available for the latest visible browser tab only.";
+        }
+        const foot = document.createElement("div");
+        foot.className = "screen-card-foot screen-card-actions";
+        const url = document.createElement("a");
+        url.className = "screen-domain";
+        if (safeUrl) {
+          url.href = safeUrl;
+          url.target = "_blank";
+          url.rel = "noopener noreferrer";
+          url.textContent = tab.url;
+        } else {
+          url.textContent = tab.url || "(No URL)";
+        }
+        foot.append(url);
+        if (safeUrl && !blockedSite) {
+          const blockButton = document.createElement("button");
+          blockButton.className = "secondary";
+          blockButton.type = "button";
+          blockButton.dataset.blockSite = new URL(safeUrl).hostname.toLowerCase().replace(/\.$/, "");
+          blockButton.textContent = "Block";
+          foot.append(blockButton);
+        }
+        const status = document.createElement("p");
+        status.className = "screen-card-status";
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+        card.append(head, preview, foot);
+        card.append(status);
+        fragment.append(card);
+      }
+      grid.append(fragment);
+    }
+
+    function renderScreenshot() {
+      const image = document.getElementById("capture-image");
+      const meta = document.getElementById("capture-meta");
+      const button = document.getElementById("block-captured-site");
+      const tab = state.screenshotTab || {};
+      const blockedSite = matchingBlockedSite(tab.url);
+      if (blockedSite) {
+        screenshotImage?.remove();
+        screenshotImage = null;
+        const existingBlockedPreview = image.querySelector(".blocked-preview");
+        if (existingBlockedPreview?.dataset.blockedSite !== blockedSite) {
+          const blockedPreview = document.createElement("div");
+          appendBlockedPreview(blockedPreview, blockedSite);
+          image.replaceChildren(blockedPreview);
+        }
+        document.getElementById("capture-title").textContent = `Website blocked: ${blockedSite}`;
+        meta.textContent = "Screenshot hidden because this website is blocked.";
+        button.disabled = false;
+        button.textContent = "Unblock website";
+        button.dataset.site = blockedSite;
+        document.getElementById("screenshot-stat").textContent = "Blocked";
+        document.getElementById("screenshot-time").textContent = state.screenshotUpdated || "Website is blocked";
+        lastScreenshot = state.screenshotUpdated || null;
+        return;
+      }
+      if (!state.screenshotUpdated) {
+        if (screenshotImage || image.querySelector(".blocked-preview")) {
+          screenshotImage?.remove();
+          screenshotImage = null;
+          image.replaceChildren(Object.assign(document.createElement("div"), {
+            className: "empty",
+            textContent: "No screenshot received."
+          }));
+        }
+        document.getElementById("capture-title").textContent = "Waiting for a screenshot";
+        meta.textContent = "Screenshots are not retained as a history.";
+        button.disabled = true;
+        button.textContent = "Block this website";
+        delete button.dataset.site;
+        document.getElementById("screenshot-stat").textContent = "Waiting";
+        document.getElementById("screenshot-time").textContent = "No screenshot yet";
+        lastScreenshot = null;
+        return;
+      }
+      const screenshotKey = state.screenshotUpdated;
+      document.getElementById("capture-title").textContent = tab.title || "Latest screenshot";
+      meta.textContent = [tab.url, state.screenshotUpdated].filter(Boolean).join(" · ");
+      try {
+        const host = new URL(tab.url).hostname;
+        button.disabled = !host;
+        button.dataset.site = matchingBlockedSite(tab.url) || host.toLowerCase().replace(/\.$/, "");
+        button.textContent = "Block this website";
+      } catch {
+        button.disabled = true;
+        delete button.dataset.site;
+      }
+      document.getElementById("screenshot-stat").textContent = "Live";
+      document.getElementById("screenshot-time").textContent = state.screenshotUpdated;
+      if (!screenshotImage || lastScreenshot !== screenshotKey) {
+        screenshotImage = document.createElement("img");
+        screenshotImage.alt = "Latest screenshot from the connected extension";
+        image.replaceChildren(screenshotImage);
+        screenshotImage.src = `/latest-screenshot?t=${encodeURIComponent(screenshotKey)}`;
+        lastScreenshot = screenshotKey;
+      }
+    }
+
+    function publishRemotePolicy() {
+      const signature = JSON.stringify([state.rulesRevision, state.blockedSites]);
+      if (signature === lastPublishedPolicy) return;
+      lastPublishedPolicy = signature;
+      window.postMessage({
+        type: REMOTE_POLICY_MESSAGE_TYPE,
+        blockedSites: state.blockedSites,
+        rulesRevision: state.rulesRevision
+      }, window.location.origin);
+    }
+
+    function renderRules() {
+      document.getElementById("blocked-count").textContent = `(${state.blockedSites.length})`;
+      document.getElementById("blocked-nav-count").textContent = String(state.blockedSites.length);
+      document.getElementById("rules-stat").textContent = String(state.blockedSites.length);
+      const signature = JSON.stringify(state.blockedSites);
+      if (signature !== lastRulesSignature) {
+        lastRulesSignature = signature;
+        const list = document.getElementById("blocked-sites");
+        list.replaceChildren();
+        if (!state.blockedSites.length) {
+          const empty = document.createElement("li");
+          empty.textContent = "No websites are blocked.";
+          list.append(empty);
+        }
+        for (const site of state.blockedSites) {
+          const item = document.createElement("li");
+          const label = document.createElement("span");
+          label.textContent = site;
+          const button = document.createElement("button");
+          button.className = "danger";
+          button.type = "button";
+          button.dataset.unblock = site;
+          button.textContent = "Unblock";
+          item.append(label, button);
+          list.append(item);
+        }
+      }
+      const ruleStatus = document.getElementById("rule-status");
+      const connectedDevice = state.devices.find((device) => device.status === "approved");
+      const extension = connectedDevice?.checkedAt
+        ? {
+            status: connectedDevice.ruleStatus,
+            error: connectedDevice.error,
+            checkedAt: connectedDevice.checkedAt
+          }
+        : null;
+      if (!extension) {
+        ruleStatus.textContent = connectedDevice
+          ? "Extension paired; waiting for its first rule check-in."
+          : "Approve a pending extension to enable remote website rules.";
+      } else if (extension.status === "error") {
+        ruleStatus.textContent = `Last check failed: ${extension.error || "Unknown error"} · ${extension.checkedAt}`;
+      } else {
+        const current = state.appliedRulesRevision === state.rulesRevision;
+        ruleStatus.textContent = current
+          ? `Rules applied · checked ${extension.checkedAt}`
+          : `Rules changed; waiting for extension check-in · last applied revision ${state.appliedRulesRevision} of ${state.rulesRevision}.`;
+      }
+      ruleStatus.classList.toggle("error", extension?.status === "error");
+      renderDevices();
+      renderScenes();
+    }
+
+    function renderDevices() {
+      const signature = JSON.stringify(state.devices);
+      if (signature === lastDevicesSignature) return;
+      lastDevicesSignature = signature;
+      const list = document.getElementById("device-list");
+      list.replaceChildren();
+      if (!state.devices.length) {
+        const empty = document.createElement("li");
+        empty.textContent = "No extensions have requested access.";
+        list.append(empty);
+        return;
+      }
+      for (const device of state.devices) {
+        const item = document.createElement("li");
+        const label = document.createElement("span");
+        label.textContent = `${device.name || "Personal Dashboard extension"} · ${String(device.deviceId || "").slice(0, 8)} · ${device.status}`;
+        const actions = document.createElement("span");
+        actions.className = "form-row";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.deviceId = device.deviceId;
+        if (device.status === "pending") {
+          button.className = "primary";
+          button.dataset.deviceAction = "approve";
+          button.textContent = "Approve";
+        } else if (device.status === "approved") {
+          button.className = "danger";
+          button.dataset.deviceAction = "revoke";
+          button.textContent = "Revoke";
+        } else {
+          button.className = "secondary";
+          button.dataset.deviceAction = "remove";
+          button.textContent = "Remove";
+        }
+        actions.append(button);
+        item.append(label, actions);
+        list.append(item);
+      }
+    }
+
+    function renderScenes() {
+      const signature = JSON.stringify([state.scenes, state.activeScene]);
+      if (signature === lastScenesSignature) return;
+      lastScenesSignature = signature;
+      const list = document.getElementById("scenes-list");
+      list.replaceChildren();
+      if (!state.scenes.length) {
+        const empty = document.createElement("li");
+        empty.textContent = "No saved scenes yet.";
+        list.append(empty);
+      }
+      for (const scene of state.scenes) {
+        const item = document.createElement("li");
+        const label = document.createElement("span");
+        label.textContent = `${scene.name} (${scene.blockedSites.length})`;
+        const actions = document.createElement("span");
+        actions.className = "form-row";
+        const apply = document.createElement("button");
+        apply.className = "secondary";
+        apply.type = "button";
+        apply.dataset.applyScene = scene.name;
+        apply.textContent = "Apply";
+        apply.disabled = state.activeScene?.name === scene.name;
+        const remove = document.createElement("button");
+        remove.className = "danger";
+        remove.type = "button";
+        remove.dataset.deleteScene = scene.name;
+        remove.textContent = "Delete";
+        remove.disabled = state.activeScene?.name === scene.name;
+        actions.append(apply, remove);
+        item.append(label, actions);
+        list.append(item);
+      }
+      if (state.activeScene) {
+        const item = document.createElement("li");
+        const text = document.createElement("span");
+        text.textContent = `Active scene: ${state.activeScene.name}`;
+        const unapply = document.createElement("button");
+        unapply.className = "secondary";
+        unapply.type = "button";
+        unapply.dataset.unapplyScene = "true";
+        unapply.textContent = "Unapply";
+        item.append(text, unapply);
+        list.prepend(item);
+      }
+    }
+
+    function renderActivity() {
+      const items = [];
+      if (state.lastUpdated) items.push(["↻", "Tab list received", state.lastUpdated]);
+      if (state.screenshotUpdated) items.push(["▣", "Screenshot received", state.screenshotUpdated]);
+      const device = state.devices.find((item) => item.status === "approved" && item.checkedAt);
+      const extension = device && {
+        status: device.ruleStatus,
+        error: device.error,
+        checkedAt: device.checkedAt
+      };
+      if (extension) items.push([
+        extension.status === "applied" ? "✓" : "!",
+        extension.status === "applied" ? "Remote website rules applied" : `Rule application error: ${extension.error}`,
+        extension.checkedAt
+      ]);
+      const key = JSON.stringify(items);
+      if (key === lastActivityKey) return;
+      lastActivityKey = key;
+      const list = document.getElementById("activity-list");
+      list.replaceChildren();
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "Waiting for the connected extension.";
+        list.append(empty);
+        return;
+      }
+      for (const [mark, titleText, time] of items.reverse()) {
+        const row = document.createElement("article");
+        row.className = "activity-item";
+        const icon = document.createElement("div");
+        icon.className = "activity-mark";
+        icon.textContent = mark;
+        const content = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = titleText;
+        const date = document.createElement("div");
+        date.className = "activity-time";
+        date.textContent = time || "";
+        content.append(title, date);
+        row.append(icon, content);
+        list.append(row);
+      }
+    }
+
+    function renderConnection() {
+      const device = state.devices.find((item) => item.status === "approved");
+      const lastSeen = device?.lastSeen ? Date.parse(device.lastSeen) : 0;
+      const connected = Boolean(device && lastSeen && Date.now() - lastSeen < 90_000);
+      document.getElementById("connection-dot").classList.toggle("online", connected);
+      document.getElementById("connection-text").textContent = connected
+        ? "Connected"
+        : device
+          ? "Paired · not reporting"
+          : "Waiting for approval";
+      document.getElementById("last-sync").textContent = state.lastUpdated
+        ? `Last tab sync: ${state.lastUpdated}`
+        : "Waiting for the extension to sync tabs…";
+    }
+
+    async function refresh() {
+      if (refreshBusy) return;
+      refreshBusy = true;
+      try {
+        const data = await api("/data");
+        Object.assign(state, data);
+        state.tabs = Array.isArray(data.tabs) ? data.tabs : [];
+        state.blockedSites = Array.isArray(data.blockedSites) ? data.blockedSites : [];
+        state.scenes = Array.isArray(data.scenes) ? data.scenes : [];
+        state.devices = Array.isArray(data.devices) ? data.devices : [];
+        state.extensionStatus = Array.isArray(data.extensionStatus) ? data.extensionStatus : [];
+        publishRemotePolicy();
+        renderTabs();
+        renderScreenshot();
+        renderRules();
+        renderActivity();
+        renderConnection();
+      } catch (error) {
+        document.getElementById("connection-text").textContent = error.message || "Viewer connection failed";
+      } finally {
+        refreshBusy = false;
+      }
+    }
+
+    function scheduleLiveRefresh() {
+      clearInterval(refreshTimer);
+      refreshTimer = undefined;
+      if (document.visibilityState !== "visible") return;
+      refresh();
+      refreshTimer = window.setInterval(refresh, LIVE_REFRESH_INTERVAL_MS);
+    }
+
+    async function saveRules(nextSites) {
+      const result = await api("/blocked-sites", {
+        method: "POST",
+        body: JSON.stringify({ blockedSites: nextSites })
+      });
+      state.blockedSites = result.blockedSites;
+      state.rulesRevision = result.rulesRevision;
+      publishRemotePolicy();
+      renderTabs();
+      renderScreenshot();
+      renderRules();
+      document.getElementById("block-status").textContent = "Saved. The extension is applying this now.";
+      return result;
+    }
+
+    async function changeSiteRule(site, shouldBlock, status) {
+      status?.classList.remove("error");
+      try {
+        const isBlocked = state.blockedSites.includes(site);
+        if (shouldBlock && isBlocked) throw new Error(`${site} is already blocked.`);
+        if (!shouldBlock && !isBlocked) throw new Error(`${site} is already unblocked.`);
+        if (shouldBlock && state.blockedSites.length >= 500) {
+          throw new Error("The maximum number of blocked websites has been reached.");
+        }
+        const nextSites = shouldBlock
+          ? [...state.blockedSites, site]
+          : state.blockedSites.filter((entry) => entry !== site);
+        await saveRules(nextSites);
+        if (status) {
+          status.textContent = shouldBlock
+            ? `Blocked ${site}. The extension is applying this now.`
+            : `Unblocked ${site}. The extension is restoring matching tabs.`;
+        }
+      } catch (error) {
+        if (status) {
+          status.classList.add("error");
+          status.textContent = error.message || "Could not update the website rule.";
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    async function sceneAction(action, values = {}) {
+      const result = await api("/scenes", {
+        method: "POST",
+        body: JSON.stringify({ action, ...values })
+      });
+      Object.assign(state, result);
+      publishRemotePolicy();
+      renderTabs();
+      renderScreenshot();
+      renderRules();
+      document.getElementById("scene-status").textContent = action === "apply"
+        ? "Scene applied. The extension is updating now."
+        : action === "unapply"
+          ? "Scene unapplied. Previous rules are being restored now."
+          : action === "delete"
+            ? "Scene deleted."
+            : `Saved scene ${values.name}.`;
+      return result;
+    }
+
+    document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => switchView(button.dataset.view)));
+    document.getElementById("refresh").addEventListener("click", refresh);
+    document.addEventListener("visibilitychange", scheduleLiveRefresh);
+    document.getElementById("block-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = document.getElementById("domain-input");
+      const status = document.getElementById("block-status");
+      status.classList.remove("error");
+      try {
+        const value = input.value.trim();
+        const site = safeDomain(new URL(value.includes("://") ? value : `https://${value}`));
+        if (state.blockedSites.includes(site)) throw new Error("That website is already blocked.");
+        if (state.blockedSites.length >= 500) throw new Error("The maximum number of blocked websites has been reached.");
+        await saveRules([...state.blockedSites, site]);
+        input.value = "";
+      } catch (error) {
+        status.classList.add("error");
+        status.textContent = error.message === "Invalid URL" ? "Enter a valid website or exact file URL." : error.message;
+      }
+    });
+    document.getElementById("blocked-sites").addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-unblock]");
+      const site = button?.dataset.unblock;
+      if (!site) return;
+      await changeSiteRule(site, false, document.getElementById("block-status"));
+      if (button.isConnected) button.disabled = false;
+    });
+    document.getElementById("screen-grid").addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-block-site], button[data-unblock]");
+      if (!button) return;
+      const site = button.dataset.blockSite || button.dataset.unblock;
+      const shouldBlock = Boolean(button.dataset.blockSite);
+      const card = button.closest(".screen-card");
+      const tabUrl = card?.dataset.tabUrl;
+      button.disabled = true;
+      await changeSiteRule(site, shouldBlock, card?.querySelector(".screen-card-status"));
+      if (button.isConnected) button.disabled = false;
+      if (tabUrl) {
+        const updatedCard = [...document.querySelectorAll(".screen-card")]
+          .find((item) => item.dataset.tabUrl === tabUrl);
+        const status = updatedCard?.querySelector(".screen-card-status");
+        if (status && !status.classList.contains("error")) {
+          status.textContent = shouldBlock
+            ? `Blocked ${site}. The extension is applying this now.`
+            : `Unblocked ${site}. The extension is restoring matching tabs.`;
+        }
+      }
+    });
+    document.getElementById("capture-image").addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-unblock]");
+      if (!button) return;
+      button.disabled = true;
+      await changeSiteRule(button.dataset.unblock, false, document.getElementById("capture-meta"));
+      if (button.isConnected) button.disabled = false;
+    });
+    document.getElementById("block-captured-site").addEventListener("click", async (event) => {
+      const site = event.currentTarget.dataset.site;
+      if (!site) return;
+      const shouldBlock = !state.blockedSites.includes(site);
+      event.currentTarget.disabled = true;
+      await changeSiteRule(site, shouldBlock, document.getElementById("capture-meta"));
+      if (event.currentTarget.isConnected) event.currentTarget.disabled = false;
+    });
+    document.getElementById("scene-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = document.getElementById("scene-name-input");
+      const status = document.getElementById("scene-status");
+      status.classList.remove("error");
+      try {
+        await sceneAction("save", { name: input.value.trim(), blockedSites: state.blockedSites });
+        input.value = "";
+      } catch (error) {
+        status.classList.add("error");
+        status.textContent = error.message;
+      }
+    });
+    document.getElementById("scenes-list").addEventListener("click", async (event) => {
+      const button = event.target;
+      let action;
+      let values = {};
+      if (button.dataset.applyScene) { action = "apply"; values.name = button.dataset.applyScene; }
+      else if (button.dataset.deleteScene) { action = "delete"; values.name = button.dataset.deleteScene; }
+      else if (button.dataset.unapplyScene) action = "unapply";
+      if (!action) return;
+      const status = document.getElementById("scene-status");
+      status.classList.remove("error");
+      try {
+        await sceneAction(action, values);
+      } catch (error) {
+        status.classList.add("error");
+        status.textContent = error.message;
+      }
+    });
+    document.getElementById("device-list").addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-device-action]");
+      if (!button) return;
+      const status = document.getElementById("device-status");
+      status.classList.remove("error");
+      button.disabled = true;
+      try {
+        await api(`/extension/devices/${encodeURIComponent(button.dataset.deviceId)}/${button.dataset.deviceAction}`, {
+          method: "POST",
+          body: JSON.stringify({})
+        });
+        status.textContent = button.dataset.deviceAction === "approve"
+          ? "Extension approved. It can connect on its next check-in."
+          : button.dataset.deviceAction === "revoke"
+            ? "Extension access revoked."
+            : "Extension removed.";
+        await refresh();
+      } catch (error) {
+        status.classList.add("error");
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    scheduleLiveRefresh();
+  </script>
+</body>
+</html>

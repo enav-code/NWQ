@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "Personal Dashboard",
+  "version": "1.0.0",
+  "description": "A personal dashboard that automatically syncs tabs to a local viewer.",
+  "permissions": [
+    "storage",
+    "tabs",
+    "activeTab",
+    "alarms",
+    "scripting",
+    "declarativeNetRequest",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "https://stratview.pythonanywhere.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/*"],
+      "js": ["viewer-bridge.js"]
+    },
+    {
+      "matches": ["https://stratview.pythonanywhere.com/*"],
+      "js": ["viewer-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["page-runtime.js"]
+    }
+  ],
+  "action": {
+    "default_title": "Personal Dashboard",
+    "default_popup": "dashboard.html"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["blocked.html"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ]
+}

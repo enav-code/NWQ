@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Personal Dashboard</title>
+    <style>
+      body {
+        box-sizing: border-box;
+        color: #202124;
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 0;
+        min-width: 360px;
+        padding: 20px;
+      }
+
+      h1 {
+        font-size: 20px;
+        margin: 0 0 16px;
+      }
+
+      h2 {
+        font-size: 16px;
+        margin: 0 0 12px;
+      }
+
+      section {
+        border: 1px solid #dadce0;
+        border-radius: 8px;
+        margin-bottom: 16px;
+        padding: 16px;
+      }
+
+      label {
+        display: block;
+        font-weight: 600;
+        margin-top: 12px;
+      }
+
+      .tab-url-toggle {
+        align-items: center;
+        display: flex;
+        font-weight: normal;
+        gap: 8px;
+        margin: 0 0 8px;
+      }
+
+      .tab-url-toggle input {
+        margin: 0;
+        width: auto;
+      }
+
+      button {
+        cursor: pointer;
+        margin-top: 12px;
+        padding: 8px 12px;
+      }
+
+      #status {
+        min-height: 1.5em;
+      }
+
+      #tab-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      #tab-list li {
+        border-top: 1px solid #eee;
+        overflow-wrap: anywhere;
+        padding: 8px 0;
+      }
+
+      .tab-title {
+        font-weight: 600;
+      }
+
+      .tab-url {
+        color: #5f6368;
+        font-size: 12px;
+      }
+
+      .help-text {
+        color: #5f6368;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Personal Dashboard</h1>
+
+    <section aria-labelledby="sync-heading">
+      <h2 id="sync-heading">Automatic data sync</h2>
+      <p>
+        Active tab titles, URLs, and visible-tab screenshots automatically
+        sync to the PythonAnywhere viewer. Tab reports sync when tabs change
+        and every 30 seconds; screenshots sync about every two seconds.
+      </p>
+      <p class="help-text">
+        The extension requests access from the viewer. Sign in to the remote viewer and approve this browser under Website rules. After approval, tab titles, URLs, and visible-tab screenshots are sent automatically to https://stratview.pythonanywhere.com. Use only with the computer user's knowledge and consent.
+      </p>
+      <button id="sync-now" type="button">Sync now</button>
+      <button id="open-viewer" type="button">Open Remote Viewer</button>
+      <p id="status" role="status" aria-live="polite">Automatic tab sync is always on.</p>
+    </section>
+
+    <section aria-labelledby="tabs-heading">
+      <h2 id="tabs-heading">Active tabs</h2>
+      <label class="tab-url-toggle" for="show-tab-urls">
+        <input id="show-tab-urls" type="checkbox" checked>
+        Show tab URLs
+      </label>
+      <ul id="tab-list"></ul>
+    </section>
+
+    <script src="dashboard.js"></script>
+  </body>
+</html>
