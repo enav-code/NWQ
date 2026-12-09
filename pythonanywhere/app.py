@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,7 +23,14 @@ MAX_SCREENSHOT_BYTES = 8_000_000
 MAX_BLOCKED_SITES = 500
 MAX_SCENES = 100
 MAX_SCENE_NAME_LENGTH = 60
+MAX_SCENE_OPEN_URLS = 20
+MAX_ANNOUNCEMENT_LENGTH = 1000
+MAX_TAB_LIMIT = 100
 MAX_PAIRED_DEVICES = 20
+MAX_PENDING_COMMANDS = 20
+MAX_COMMAND_RESULTS = 20
+MAX_TIMELINE_ENTRIES = 200
+COMMAND_TTL_SECONDS = 10 * 60
 PAIRING_REQUEST_TTL_SECONDS = 7 * 24 * 60 * 60
 STATE_LOCK = threading.RLock()
 
@@ -56,6 +64,7 @@ def _validate_tabs(payload):
         raise ValueError("Too many tabs.")
 
     tabs = []
+    tab_ids = set()
     for tab in payload["tabs"]:
         if not isinstance(tab, dict):
             raise ValueError("Invalid tab entry.")
@@ -68,8 +77,95 @@ def _validate_tabs(payload):
         parsed = urlsplit(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError("Only HTTP and HTTPS tabs are accepted.")
-        tabs.append({"title": title, "url": url})
+        entry = {"title": title, "url": url}
+        tab_id = tab.get("tabId")
+        if tab_id is not None:
+            if type(tab_id) is not int or tab_id < 0 or tab_id in tab_ids:
+                raise ValueError("Tab IDs must be unique non-negative integers.")
+            tab_ids.add(tab_id)
+            entry["tabId"] = tab_id
+        tabs.append(entry)
     return tabs
+
+
+def _validate_active_tab(value, tabs):
+    if value is None:
+        return None
+    if not isinstance(value, dict) or type(value.get("tabId")) is not int:
+        raise ValueError("Invalid active-tab report.")
+    active_tab = next(
+        (tab for tab in tabs if tab.get("tabId") == value["tabId"]),
+        None,
+    )
+    if active_tab is None:
+        raise ValueError("The active tab must be present in the reported tab list.")
+    return active_tab
+
+
+def _parse_timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
+
+
+def _close_active_visit(device, now):
+    current = device.get("currentVisit")
+    if not isinstance(current, dict):
+        device["currentVisit"] = None
+        return
+    started_at = _parse_timestamp(current.get("startedAt"))
+    last_observed_at = _parse_timestamp(current.get("lastObservedAt"))
+    if started_at is None or last_observed_at is None:
+        device["currentVisit"] = None
+        return
+    end = now if (now - last_observed_at).total_seconds() <= 60 else last_observed_at
+    duration = max(0, int((end - started_at).total_seconds()))
+    timeline = device.get("timeline", [])
+    if not isinstance(timeline, list):
+        timeline = []
+    timeline.append({
+        "tabId": current.get("tabId"),
+        "title": current.get("title", ""),
+        "url": current.get("url", ""),
+        "startedAt": started_at.isoformat(),
+        "endedAt": end.isoformat(),
+        "durationSeconds": duration,
+        "isCurrent": False,
+    })
+    device["timeline"] = timeline[-MAX_TIMELINE_ENTRIES:]
+    device["currentVisit"] = None
+
+
+def _record_active_visit(device, active_tab, now):
+    current = device.get("currentVisit")
+    if isinstance(current, dict):
+        last_observed_at = _parse_timestamp(current.get("lastObservedAt"))
+        same_visit = (
+            active_tab is not None
+            and current.get("tabId") == active_tab["tabId"]
+            and current.get("url") == active_tab["url"]
+            and last_observed_at is not None
+            and (now - last_observed_at).total_seconds() <= 60
+        )
+        if same_visit:
+            current["title"] = active_tab["title"]
+            current["lastObservedAt"] = now.isoformat()
+            return
+        _close_active_visit(device, now)
+
+    if active_tab is None:
+        return
+    device["currentVisit"] = {
+        "tabId": active_tab["tabId"],
+        "title": active_tab["title"],
+        "url": active_tab["url"],
+        "startedAt": now.isoformat(),
+        "lastObservedAt": now.isoformat(),
+    }
 
 
 def _validate_blocked_sites(payload):
@@ -141,13 +237,95 @@ def _validate_scenes(scenes):
         if name.casefold() in names:
             raise ValueError("Scene names must be unique.")
         names.add(name.casefold())
+        raw_urls = scene.get("openUrls", [])
+        if not isinstance(raw_urls, list) or len(raw_urls) > MAX_SCENE_OPEN_URLS:
+            raise ValueError(f"Scenes may open up to {MAX_SCENE_OPEN_URLS} URLs.")
+        open_urls = []
+        for raw_url in raw_urls:
+            url = _validate_open_url(raw_url)
+            if url not in open_urls:
+                open_urls.append(url)
         validated.append({
             "name": name,
             "blockedSites": _validate_blocked_sites(
                 {"blockedSites": scene.get("blockedSites")}
             ),
+            "openUrls": open_urls,
         })
     return validated
+
+
+def _validate_open_url(value):
+    if not isinstance(value, str):
+        raise ValueError("Scene URLs must be HTTP or HTTPS URLs.")
+    value = value.strip()
+    if not value or len(value) > MAX_URL_LENGTH:
+        raise ValueError("Scene URLs must be HTTP or HTTPS URLs under 4096 characters.")
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("Enter a valid HTTP or HTTPS URL.") from error
+    if (
+        parsed.scheme not in ("http", "https")
+        or not hostname
+        or parsed.username
+        or parsed.password
+        or (port is not None and not 0 <= port <= 65535)
+    ):
+        raise ValueError("Only credential-free HTTP and HTTPS URLs can be opened.")
+    return value
+
+
+def _queue_scene_urls(device, urls, now):
+    pending, _ = _prune_expired_commands(device, now)
+    if len(pending) + len(urls) > MAX_PENDING_COMMANDS:
+        raise ValueError("A paired device has too many pending commands to start this scene.")
+    for url in urls:
+        pending.append({
+            "id": str(uuid.uuid4()),
+            "action": "open_tab",
+            "url": url,
+            "createdAt": datetime.now(timezone.utc).isoformat(),
+            "expiresAt": now + COMMAND_TTL_SECONDS,
+        })
+    device["commands"] = pending
+    return len(urls)
+
+
+def _prune_expired_commands(device, now):
+    commands = device.get("commands", [])
+    if not isinstance(commands, list):
+        commands = []
+    pending = []
+    expired = []
+    for command in commands:
+        if not isinstance(command, dict):
+            continue
+        expires_at = command.get("expiresAt")
+        if isinstance(expires_at, (int, float)) and expires_at > now:
+            pending.append(command)
+        else:
+            expired.append(command)
+    if expired:
+        previous_results = device.get("commandResults", [])
+        if not isinstance(previous_results, list):
+            previous_results = []
+        expired_results = [
+            {
+                "id": command.get("id", ""),
+                "action": command.get("action", "command"),
+                "status": "error",
+                "error": "Command expired before the extension checked in.",
+                "updatedAt": datetime.now(timezone.utc).isoformat(),
+            }
+            for command in expired
+            if isinstance(command.get("id"), str)
+        ]
+        device["commandResults"] = (previous_results + expired_results)[-MAX_COMMAND_RESULTS:]
+    device["commands"] = pending
+    return pending, len(pending) != len(commands)
 
 
 def create_app():
@@ -328,14 +506,71 @@ def create_app():
             with STATE_LOCK:
                 state = load_state()
             public_state = dict(state)
+            device_tabs = []
             public_state["devices"] = [
                 {
                     key: value
                     for key, value in device.items()
-                    if key != "token"
+                    if key not in ("token", "commands", "tabs", "timeline", "currentVisit")
                 }
                 for device in state["devices"]
             ]
+            for device in state["devices"]:
+                if device.get("status") != "approved" or not isinstance(device.get("tabs"), list):
+                    continue
+                device_tabs.extend(
+                    {
+                        **tab,
+                        "deviceId": device.get("deviceId", ""),
+                        "deviceName": device.get("name", "Personal Dashboard extension"),
+                    }
+                    for tab in device["tabs"]
+                    if isinstance(tab, dict)
+                )
+            public_state["tabs"] = device_tabs or state["tabs"]
+            now = datetime.now(timezone.utc)
+            timeline = []
+            for device in state["devices"]:
+                if device.get("status") != "approved":
+                    continue
+                device_name = device.get("name", "Personal Dashboard extension")
+                visits = device.get("timeline", [])
+                if isinstance(visits, list):
+                    timeline.extend(
+                        {
+                            **visit,
+                            "deviceId": device.get("deviceId", ""),
+                            "deviceName": device_name,
+                            "isCurrent": False,
+                        }
+                        for visit in visits
+                        if isinstance(visit, dict) and isinstance(visit.get("startedAt"), str)
+                    )
+                current = device.get("currentVisit")
+                if not isinstance(current, dict):
+                    continue
+                started_at = _parse_timestamp(current.get("startedAt"))
+                last_observed_at = _parse_timestamp(current.get("lastObservedAt"))
+                if started_at is None or last_observed_at is None:
+                    continue
+                is_current = (now - last_observed_at).total_seconds() <= 60
+                end = now if is_current else last_observed_at
+                timeline.append({
+                    "tabId": current.get("tabId"),
+                    "title": current.get("title", ""),
+                    "url": current.get("url", ""),
+                    "startedAt": started_at.isoformat(),
+                    "endedAt": None if is_current else end.isoformat(),
+                    "durationSeconds": max(0, int((end - started_at).total_seconds())),
+                    "isCurrent": is_current,
+                    "deviceId": device.get("deviceId", ""),
+                    "deviceName": device_name,
+                })
+            public_state["timeline"] = sorted(
+                timeline,
+                key=lambda visit: visit.get("startedAt", ""),
+                reverse=True,
+            )[:MAX_TIMELINE_ENTRIES * MAX_PAIRED_DEVICES]
             return jsonify(public_state)
         except (OSError, ValueError):
             return jsonify(error="Could not read saved dashboard data."), 500
@@ -398,10 +633,12 @@ def create_app():
                 active_scene = state["activeScene"]
                 blocked_sites = list(state["blockedSites"])
                 rules_changed = False
+                queued_tabs = 0
                 if action == "save":
                     scene = _validate_scenes([{
                         "name": payload.get("name"),
                         "blockedSites": payload.get("blockedSites"),
+                        "openUrls": payload.get("openUrls", []),
                     }])[0]
                     existing = next(
                         (index for index, item in enumerate(saved_scenes)
@@ -436,9 +673,18 @@ def create_app():
                     previous_sites = (
                         active_scene["previousSites"] if active_scene else blocked_sites
                     )
+                    starts_scene = (
+                        active_scene is None
+                        or active_scene.get("name", "").casefold() != scene["name"].casefold()
+                    )
                     active_scene = {"name": scene["name"], "previousSites": previous_sites}
                     blocked_sites = list(scene["blockedSites"])
                     rules_changed = True
+                    if starts_scene and scene.get("openUrls"):
+                        now = time.time()
+                        for device in state["devices"]:
+                            if device.get("status") == "approved":
+                                queued_tabs += _queue_scene_urls(device, scene["openUrls"], now)
                 elif action == "unapply":
                     if active_scene is None:
                         raise ValueError("There is no active scene to unapply.")
@@ -460,6 +706,7 @@ def create_app():
                 "activeScene": active_scene,
                 "blockedSites": blocked_sites,
                 "rulesRevision": state["rulesRevision"],
+                "queuedTabs": queued_tabs,
             })
         except ValueError as error:
             return jsonify(error=str(error)), 400
@@ -478,12 +725,160 @@ def create_app():
         try:
             with STATE_LOCK:
                 state = load_state()
+                device = authenticated_device(state)
+                if device is None:
+                    return jsonify(error="Unauthorized."), 401
+                pending, commands_changed = _prune_expired_commands(device, time.time())
+                if commands_changed:
+                    save_state(state)
             return jsonify({
                 "blockedSites": state["blockedSites"],
                 "rulesRevision": state["rulesRevision"],
+                "commands": pending,
             })
         except (OSError, ValueError):
             return jsonify(error="Could not read remote website rules."), 500
+
+    @app.route("/extension/commands/ack", methods=["POST", "OPTIONS"])
+    def acknowledge_commands():
+        if request.method == "OPTIONS":
+            if not _is_extension_origin(request.headers.get("Origin", "")):
+                return jsonify(error="Extension origin required."), 403
+            return "", 204
+        auth_error = require_api_auth()
+        if auth_error:
+            return auth_error
+        payload = request.get_json(silent=True)
+        results = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(results, list) or len(results) > MAX_PENDING_COMMANDS:
+            return jsonify(error="Invalid command results."), 400
+        validated = []
+        for result in results:
+            if not isinstance(result, dict):
+                return jsonify(error="Invalid command result."), 400
+            try:
+                command_id = str(uuid.UUID(result.get("id", "")))
+            except (ValueError, AttributeError, TypeError):
+                return jsonify(error="Invalid command ID."), 400
+            status = result.get("status")
+            if status not in ("done", "error"):
+                return jsonify(error="Invalid command status."), 400
+            error = result.get("error", "")
+            if not isinstance(error, str):
+                return jsonify(error="Invalid command error."), 400
+            validated.append({
+                "id": command_id,
+                "status": status,
+                "error": error[:300],
+            })
+
+        try:
+            with STATE_LOCK:
+                state = load_state()
+                device = authenticated_device(state)
+                if device is None:
+                    return jsonify(error="Unauthorized."), 401
+                commands = device.get("commands", [])
+                if not isinstance(commands, list):
+                    commands = []
+                result_by_id = {result["id"]: result for result in validated}
+                completed = []
+                remaining = []
+                for command in commands:
+                    result = result_by_id.get(command.get("id")) if isinstance(command, dict) else None
+                    if result is None:
+                        remaining.append(command)
+                    else:
+                        if command.get("action") == "set_tab_limit" and result["status"] == "done":
+                            device["maxTabs"] = command.get("maxTabs", 0)
+                        completed.append({
+                            **result,
+                            "action": command.get("action", "command"),
+                            **({"maxTabs": command["maxTabs"]} if "maxTabs" in command else {}),
+                            "updatedAt": datetime.now(timezone.utc).isoformat(),
+                        })
+                device["commands"] = remaining
+                previous_results = device.get("commandResults", [])
+                if not isinstance(previous_results, list):
+                    previous_results = []
+                device["commandResults"] = (previous_results + completed)[-MAX_COMMAND_RESULTS:]
+                save_state(state)
+        except (OSError, ValueError):
+            return jsonify(error="Could not save command results."), 500
+        return jsonify({"ok": True})
+
+    @app.route("/extension/devices/<device_id>/commands", methods=["POST"])
+    def queue_device_command(device_id):
+        auth_error = require_viewer_auth()
+        if auth_error:
+            return auth_error
+        origin_error = require_viewer_write_origin()
+        if origin_error:
+            return origin_error
+        try:
+            device_id = str(uuid.UUID(device_id))
+        except (ValueError, AttributeError):
+            return jsonify(error="Invalid device ID."), 400
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(error="Expected a command object."), 400
+        action = payload.get("action")
+        command = {"id": str(uuid.uuid4()), "action": action}
+        if action == "open_tab":
+            try:
+                command["url"] = _validate_open_url(payload.get("url"))
+            except ValueError as error:
+                return jsonify(error=str(error)), 400
+        elif action == "close_tab":
+            tab_id = payload.get("tabId")
+            url = payload.get("url")
+            if type(tab_id) is not int or tab_id < 0 or not isinstance(url, str):
+                return jsonify(error="Select a currently reported web tab to close."), 400
+            command["tabId"] = tab_id
+            command["url"] = url
+        elif action == "announce":
+            text = payload.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_ANNOUNCEMENT_LENGTH:
+                return jsonify(error=f"Announcements must be 1 to {MAX_ANNOUNCEMENT_LENGTH} characters."), 400
+            command["text"] = text.strip()
+        elif action == "set_tab_limit":
+            max_tabs = payload.get("maxTabs")
+            if type(max_tabs) is not int or not 0 <= max_tabs <= MAX_TAB_LIMIT:
+                return jsonify(error=f"Tab limits must be 0 to {MAX_TAB_LIMIT}; 0 disables the limit."), 400
+            command["maxTabs"] = max_tabs
+        else:
+            return jsonify(error="Unknown tab command."), 400
+
+        try:
+            with STATE_LOCK:
+                state = load_state()
+                device = next(
+                    (item for item in state["devices"] if item.get("deviceId") == device_id),
+                    None,
+                )
+                if device is None or device.get("status") != "approved":
+                    return jsonify(error="The selected extension is not approved."), 403
+                device_tabs = device.get("tabs", [])
+                if not isinstance(device_tabs, list):
+                    device_tabs = []
+                if action == "close_tab" and not any(
+                    tab.get("tabId") == command["tabId"] and tab.get("url") == command["url"]
+                    for tab in device_tabs
+                    if isinstance(tab, dict)
+                ):
+                    return jsonify(error="That tab is no longer reported by this device. Refresh and try again."), 409
+                now = time.time()
+                pending, _ = _prune_expired_commands(device, now)
+                if len(pending) >= MAX_PENDING_COMMANDS:
+                    return jsonify(error="Too many pending commands for this device."), 429
+                command["createdAt"] = datetime.now(timezone.utc).isoformat()
+                command["expiresAt"] = now + COMMAND_TTL_SECONDS
+                pending.append(command)
+                device["commands"] = pending
+                save_state(state)
+        except (OSError, ValueError):
+            return jsonify(error="Could not queue the tab command."), 500
+        return jsonify({"ok": True, "commandId": command["id"]}), 202
 
     @app.route("/extension/policy/ack", methods=["POST", "OPTIONS"])
     def extension_policy_ack():
@@ -643,11 +1038,13 @@ def create_app():
                 if action == "approve":
                     device["status"] = "approved"
                     device["token"] = secrets.token_urlsafe(48)
+                    device["commands"] = []
                     device["approvedAt"] = datetime.now(timezone.utc).isoformat()
                     device.pop("error", None)
                 elif action == "revoke":
                     device["status"] = "revoked"
                     device["token"] = ""
+                    device["commands"] = []
                     device["revokedAt"] = datetime.now(timezone.utc).isoformat()
                 else:
                     state["devices"].remove(device)
@@ -678,16 +1075,26 @@ def create_app():
         payload = request.get_json(silent=True)
         try:
             tabs = _validate_tabs(payload)
+            active_tab_reported = "activeTab" in payload
+            active_tab = (
+                _validate_active_tab(payload.get("activeTab"), tabs)
+                if active_tab_reported
+                else None
+            )
         except ValueError as error:
             return jsonify(error=str(error)), 400
         try:
             with STATE_LOCK:
                 state = load_state()
                 state["tabs"] = tabs
-                state["lastUpdated"] = datetime.now(timezone.utc).isoformat()
+                now = datetime.now(timezone.utc)
+                state["lastUpdated"] = now.isoformat()
                 device = authenticated_device(state)
                 if device:
                     device["lastSeen"] = state["lastUpdated"]
+                    device["tabs"] = tabs
+                    if active_tab_reported:
+                        _record_active_visit(device, active_tab, now)
                 save_state(state)
         except (OSError, ValueError):
             return jsonify(error="Could not save tab report."), 500
@@ -749,6 +1156,12 @@ def create_app():
                 device = authenticated_device(state)
                 if device:
                     device["lastSeen"] = state["screenshotUpdated"]
+                    if screenshot_tab:
+                        screenshot_tab["deviceId"] = device.get("deviceId", "")
+                        screenshot_tab["deviceName"] = device.get(
+                            "name",
+                            "Personal Dashboard extension",
+                        )
                 save_state(state)
         except OSError:
             return jsonify(error="Could not save screenshot."), 500

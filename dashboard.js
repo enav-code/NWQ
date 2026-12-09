@@ -41,8 +41,8 @@ async function loadSettings() {
 async function getActiveTabs() {
   const tabs = await chrome.tabs.query({});
   return tabs
-    .filter((tab) => isSyncableUrl(tab.url))
-    .map(({ title, url }) => ({ title: title || "", url }));
+    .filter((tab) => Number.isInteger(tab.id) && isSyncableUrl(tab.url))
+    .map(({ id, title, url }) => ({ id, title: title || "", url }));
 }
 
 function isSyncableUrl(value) {
@@ -70,16 +70,28 @@ function renderCurrentTabs() {
 
   for (const tab of currentTabs) {
     const item = document.createElement("li");
+    const row = document.createElement("div");
+    row.className = "tab-row";
+    const info = document.createElement("div");
+    info.className = "tab-info";
     const title = document.createElement("div");
     title.className = "tab-title";
     title.textContent = tab.title || (showTabUrlsInput.checked ? tab.url : "Untitled tab");
-    item.append(title);
+    info.append(title);
     if (showTabUrlsInput.checked) {
       const url = document.createElement("div");
       url.className = "tab-url";
       url.textContent = tab.url;
-      item.append(url);
+      info.append(url);
     }
+    const closeButton = document.createElement("button");
+    closeButton.className = "close-tab";
+    closeButton.type = "button";
+    closeButton.dataset.tabId = String(tab.id);
+    closeButton.textContent = "Close";
+    closeButton.setAttribute("aria-label", `Close ${tab.title || tab.url}`);
+    row.append(info, closeButton);
+    item.append(row);
     items.append(item);
   }
 
@@ -98,6 +110,57 @@ async function openLocalViewer() {
     statusMessage.textContent = error instanceof Error ? error.message : "Could not open viewer.";
   }
 }
+
+async function refreshLocalTabs() {
+  renderTabs(await getActiveTabs());
+}
+
+document.getElementById("open-url-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const input = document.getElementById("open-url");
+  const actionStatus = document.getElementById("tab-action-status");
+  const url = input.value.trim();
+  if (!isSyncableUrl(url)) {
+    actionStatus.textContent = "Enter a valid HTTP or HTTPS website URL.";
+    return;
+  }
+
+  const submitButton = form.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  try {
+    await chrome.tabs.create({ url: new URL(url).href });
+    input.value = "";
+    actionStatus.textContent = "Opened a tab in this browser.";
+    await refreshLocalTabs();
+  } catch (error) {
+    actionStatus.textContent = `Could not open tab: ${error.message}`;
+  } finally {
+    submitButton.disabled = false;
+  }
+});
+
+tabList.addEventListener("click", async (event) => {
+  const button = event.target.closest("button.close-tab");
+  if (!button || !tabList.contains(button)) return;
+
+  const tabId = Number(button.dataset.tabId);
+  const actionStatus = document.getElementById("tab-action-status");
+  if (!Number.isInteger(tabId)) {
+    actionStatus.textContent = "Could not identify that tab.";
+    return;
+  }
+
+  button.disabled = true;
+  try {
+    await chrome.tabs.remove(tabId);
+    actionStatus.textContent = "Closed a tab in this browser.";
+    await refreshLocalTabs();
+  } catch (error) {
+    actionStatus.textContent = `Could not close tab: ${error.message}`;
+    button.disabled = false;
+  }
+});
 
 viewerButton.addEventListener("click", openLocalViewer);
 document.getElementById("sync-now").addEventListener("click", async (event) => {

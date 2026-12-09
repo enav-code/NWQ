@@ -85,6 +85,39 @@
         color: #5f6368;
         font-size: 12px;
       }
+
+      .open-url-form {
+        align-items: end;
+        display: flex;
+        gap: 8px;
+      }
+
+      .open-url-form label {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .open-url-form input {
+        box-sizing: border-box;
+        margin-top: 4px;
+        width: 100%;
+      }
+
+      .tab-row {
+        align-items: center;
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+      }
+
+      .tab-info {
+        min-width: 0;
+      }
+
+      .close-tab {
+        flex: none;
+        margin-top: 0;
+      }
     </style>
   </head>
   <body>
@@ -103,6 +136,18 @@
       <button id="sync-now" type="button">Sync now</button>
       <button id="open-viewer" type="button">Open Remote Viewer</button>
       <p id="status" role="status" aria-live="polite">Automatic tab sync is always on.</p>
+    </section>
+
+    <section aria-labelledby="local-tabs-heading">
+      <h2 id="local-tabs-heading">Manage tabs on this browser</h2>
+      <p class="help-text">These actions affect only this browser, not other connected devices.</p>
+      <form id="open-url-form" class="open-url-form">
+        <label for="open-url">Open a website
+          <input id="open-url" name="url" type="url" placeholder="https://example.com" required>
+        </label>
+        <button type="submit">Open tab</button>
+      </form>
+      <p id="tab-action-status" class="help-text" role="status" aria-live="polite"></p>
     </section>
 
     <section aria-labelledby="tabs-heading">

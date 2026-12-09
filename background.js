@@ -10,6 +10,7 @@ const SCREENSHOT_RETRY_BASE_MS = 250;
 const SCREENSHOT_INTERVAL_MS = 100;
 const TAB_SYNC_DEBOUNCE_MS = 250;
 const MAX_CAPTURE_BYTES = 8_000_000;
+const MAX_REMOTE_TAB_LIMIT = 100;
 const BLOCK_RULE_ID_START = 10000;
 const MAX_BLOCKED_SITES = 1000;
 let syncInProgress = false;
@@ -18,6 +19,8 @@ let tabChangeTimer;
 let blockSyncPromise;
 let blockRulesPromise = Promise.resolve();
 let blockTabUpdatePromise = Promise.resolve();
+let tabLimitEnforcementPromise;
+let tabLimitEnforcementAgainRequested = false;
 let dynamicRulesCache;
 let appliedBlockEntriesCache;
 let blocklistRevision = 0;
@@ -180,7 +183,7 @@ function isSyncableUrl(value) {
 
 async function getReportableTab(tab) {
   if (isSyncableUrl(tab.url)) {
-    return { title: tab.title || "", url: tab.url };
+    return { tabId: tab.id, title: tab.title || "", url: tab.url };
   }
   if (!Number.isInteger(tab.id) || typeof tab.url !== "string") {
     return null;
@@ -219,7 +222,7 @@ async function getReportableTab(tab) {
   } catch {
     return null;
   }
-  return { title: `Blocked: ${hostname}`, url: targetUrl };
+  return { tabId: tab.id, title: `Blocked: ${hostname}`, url: targetUrl };
 }
 
 async function syncActiveTabs() {
@@ -227,12 +230,20 @@ async function syncActiveTabs() {
   // Report normal web tabs and blocked pages' original web URLs, never internal extension pages.
   const filteredTabs = (await Promise.all(currentTabs.map(getReportableTab)))
     .filter((tab) => tab !== null);
+  const focusedWindow = await chrome.windows.getLastFocused();
+  const [activeBrowserTab] = focusedWindow.focused
+    ? await chrome.tabs.query({ active: true, windowId: focusedWindow.id })
+    : [];
+  const activeTab = activeBrowserTab ? await getReportableTab(activeBrowserTab) : null;
 
   try {
     const response = await fetchWithTimeout(REPORT_ENDPOINT, {
       method: "POST",
       headers: await getRemoteRequestHeaders(),
-      body: JSON.stringify({ tabs: filteredTabs }),
+      body: JSON.stringify({
+        tabs: filteredTabs,
+        activeTab: activeTab ? { tabId: activeTab.tabId } : null
+      }),
       credentials: "omit",
       cache: "no-store",
       redirect: "error"
@@ -665,12 +676,119 @@ async function syncRemotePolicy() {
     }
     blockedSites = normalizeBlockedSites(policy.blockedSites);
     const result = await applyRemotePolicy(blockedSites, rulesRevision);
+    await processRemoteCommands(policy.commands ?? []);
     return { ok: true, ...result };
   } catch (error) {
     const message = error?.message || "Unknown error";
     console.warn("Could not sync remote website rules:", message);
     await reportRemotePolicyStatus("error", rulesRevision, blockedSites, message);
     return { ok: false, error: message };
+  }
+}
+
+async function processRemoteCommands(commands) {
+  if (!Array.isArray(commands) || commands.length > 20) {
+    throw new Error("Remote tab commands are invalid.");
+  }
+  if (commands.length === 0) return;
+
+  const { completedRemoteCommands = [] } = await chrome.storage.local.get("completedRemoteCommands");
+  const completedById = new Map(
+    Array.isArray(completedRemoteCommands)
+      ? completedRemoteCommands
+        .filter((result) => result && typeof result.id === "string")
+        .map((result) => [result.id, result])
+      : []
+  );
+  const results = [];
+
+  for (const command of commands) {
+    if (!command || typeof command.id !== "string"
+        || !/^[a-f0-9-]{36}$/i.test(command.id)) {
+      throw new Error("Remote tab command has an invalid ID.");
+    }
+    const previousResult = completedById.get(command.id);
+    if (previousResult) {
+      results.push(previousResult);
+      continue;
+    }
+
+    let result = { id: command.id, status: "done", error: "" };
+    try {
+      if (command.action === "open_tab"
+          && typeof command.url === "string"
+          && isSyncableUrl(command.url)) {
+        const url = new URL(command.url);
+        if (url.username || url.password) {
+          throw new Error("Credentials are not allowed in tab URLs.");
+        }
+        await chrome.tabs.create({ url: url.href });
+        await enforceRemoteTabLimit();
+      } else if (command.action === "close_tab"
+          && Number.isInteger(command.tabId)
+          && command.tabId >= 0
+          && typeof command.url === "string") {
+        const tab = await chrome.tabs.get(command.tabId);
+        const reportableTab = await getReportableTab(tab);
+        if (reportableTab?.url !== command.url) {
+          throw new Error("That tab has changed or is no longer available.");
+        }
+        await chrome.tabs.remove(command.tabId);
+      } else if (command.action === "announce"
+          && typeof command.text === "string"
+          && command.text.trim()
+          && command.text.length <= 1000) {
+        const [activeTab] = await chrome.tabs.query({
+          active: true,
+          lastFocusedWindow: true
+        });
+        if (!Number.isInteger(activeTab?.id) || !isSyncableUrl(activeTab.url)) {
+          throw new Error("No active web tab is available to display the announcement.");
+        }
+        const response = await chrome.tabs.sendMessage(activeTab.id, {
+          type: "personal-dashboard:announcement",
+          text: command.text
+        });
+        if (response?.ok !== true) {
+          throw new Error(response?.error || "The active tab could not display the announcement.");
+        }
+      } else if (command.action === "set_tab_limit"
+          && Number.isInteger(command.maxTabs)
+          && command.maxTabs >= 0
+          && command.maxTabs <= MAX_REMOTE_TAB_LIMIT) {
+        await chrome.storage.local.set({ remoteTabLimit: command.maxTabs });
+        await enforceRemoteTabLimit();
+      } else {
+        throw new Error("Remote tab command is invalid.");
+      }
+    } catch (error) {
+      result = {
+        id: command.id,
+        status: "error",
+        error: error?.message || "Could not apply the tab command."
+      };
+    }
+
+    completedById.set(command.id, result);
+    const recentResults = [...completedById.values()].slice(-50);
+    await chrome.storage.local.set({ completedRemoteCommands: recentResults });
+    results.push(result);
+  }
+
+  try {
+    const response = await fetchWithTimeout(`${REMOTE_BASE_URL}/extension/commands/ack`, {
+      method: "POST",
+      headers: await getRemoteRequestHeaders(),
+      body: JSON.stringify({ results }),
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error"
+    }, SYNC_TIMEOUT_MS);
+    if (!response.ok) {
+      throw await getApiResponseError(response, "Remote tab command acknowledgement");
+    }
+  } catch (error) {
+    console.warn("Could not acknowledge remote tab commands:", error?.message || "Unknown error");
   }
 }
 
@@ -1011,6 +1129,53 @@ function scheduleTabSync() {
   }, TAB_SYNC_DEBOUNCE_MS);
 }
 
+function enforceRemoteTabLimit() {
+  if (tabLimitEnforcementPromise) {
+    tabLimitEnforcementAgainRequested = true;
+    return tabLimitEnforcementPromise;
+  }
+  tabLimitEnforcementPromise = (async () => {
+    let closed = 0;
+    do {
+      tabLimitEnforcementAgainRequested = false;
+      closed += await enforceRemoteTabLimitNow();
+    } while (tabLimitEnforcementAgainRequested);
+    return closed;
+  })().finally(() => {
+    tabLimitEnforcementPromise = undefined;
+  });
+  return tabLimitEnforcementPromise;
+}
+
+async function enforceRemoteTabLimitNow() {
+  const { remoteTabLimit = 0 } = await chrome.storage.local.get("remoteTabLimit");
+  if (!Number.isInteger(remoteTabLimit)
+      || remoteTabLimit < 0
+      || remoteTabLimit > MAX_REMOTE_TAB_LIMIT) {
+    throw new Error("The saved tab limit is invalid.");
+  }
+  if (remoteTabLimit === 0) return 0;
+
+  const tabs = (await chrome.tabs.query({}))
+    .filter((tab) => Number.isInteger(tab.id) && isSyncableUrl(tab.url));
+  if (tabs.length <= remoteTabLimit) return 0;
+
+  const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const protectedTabId = Number.isInteger(activeTab?.id)
+    ? activeTab.id
+    : tabs.reduce((mostRecent, tab) => (tab.lastAccessed || 0) > (mostRecent.lastAccessed || 0) ? tab : mostRecent).id;
+  const candidates = tabs
+    .filter((tab) => tab.id !== protectedTabId)
+    .sort((left, right) => (left.lastAccessed || 0) - (right.lastAccessed || 0));
+  let closed = 0;
+  while (tabs.length - closed > remoteTabLimit && candidates.length) {
+    const tab = candidates.shift();
+    await chrome.tabs.remove(tab.id);
+    closed++;
+  }
+  return closed;
+}
+
 function ensureAutoSyncAlarm() {
   chrome.alarms.create("automatic-tab-sync", { periodInMinutes: 0.5 });
 }
@@ -1157,6 +1322,9 @@ function ensureScreenshotPolling() {
 }
 
 function handleTabOpened() {
+  enforceRemoteTabLimit().catch((error) => {
+    console.warn("Could not enforce the remote tab limit:", error?.message || "Unknown error");
+  });
   startScreenshotSync();
 }
 
@@ -1181,12 +1349,18 @@ chrome.runtime.onInstalled.addListener(() => {
   });
   ensureAutoSyncAlarm();
   runAutoSync();
+  enforceRemoteTabLimit().catch((error) => {
+    console.warn("Could not enforce the remote tab limit:", error?.message || "Unknown error");
+  });
   closeScreenshotMonitorTabs();
   ensureScreenshotPolling();
 });
 chrome.runtime.onStartup.addListener(() => {
   ensureAutoSyncAlarm();
   runAutoSync();
+  enforceRemoteTabLimit().catch((error) => {
+    console.warn("Could not enforce the remote tab limit:", error?.message || "Unknown error");
+  });
   closeScreenshotMonitorTabs();
   ensureScreenshotPolling();
 });

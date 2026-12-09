@@ -21,7 +21,7 @@
 
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; }
-    button, input { font: inherit; }
+    button, input, select { font: inherit; }
     button { cursor: pointer; }
     a { color: var(--blue); }
     .app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
@@ -65,6 +65,7 @@
     .screen-card { min-width: 0; overflow: hidden; }
     .screen-card-head, .screen-card-foot { padding: 10px 12px; }
     .screen-title { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .screen-card-device { color: var(--muted); font-size: 11px; margin-top: 3px; }
     .screen-preview { align-items: center; aspect-ratio: 16 / 9; background: #e9eef3; color: var(--muted); display: flex; justify-content: center; overflow: hidden; position: relative; }
     .screen-preview img { height: 100%; object-fit: cover; width: 100%; opacity: 1; transition: opacity 280ms ease; }
     .screen-preview.placeholder { padding: 18px; text-align: center; }
@@ -93,7 +94,9 @@
     .block-layout { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.1fr) minmax(280px, .9fr); }
     .panel { padding: 18px; }
     .block-form { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 15px; }
-    .block-form input { background: #fff; border: 1px solid #bac7d2; border-radius: 6px; flex: 1 1 240px; min-width: 0; padding: 9px 10px; }
+    .block-form input, .block-form textarea { background: #fff; border: 1px solid #bac7d2; border-radius: 6px; flex: 1 1 240px; min-width: 0; padding: 9px 10px; }
+    .block-form textarea { min-height: 84px; resize: vertical; }
+    .block-form select { background: #fff; border: 1px solid #bac7d2; border-radius: 6px; flex: 1 1 180px; min-width: 0; padding: 9px 10px; }
     .primary, .secondary, .danger { border: 1px solid var(--line); border-radius: 6px; padding: 8px 11px; }
     .primary { background: var(--blue); border-color: var(--blue); color: #fff; }
     .secondary { background: #fff; color: #263746; }
@@ -155,12 +158,49 @@
         </div>
         <section class="view active" id="view-screens">
           <div class="view-heading"><div><h2>Connected screens</h2><p>Tabs reported by the extension.</p></div></div>
+          <div class="panel" style="margin-bottom:16px">
+            <h3>Open a tab on a paired device</h3>
+            <p class="hint">Only approved extensions appear here. Commands are limited to opening HTTP/HTTPS tabs or closing a reported web tab.</p>
+            <form id="remote-open-form" class="block-form">
+              <select id="remote-tab-device" aria-label="Paired device" required disabled>
+                <option value="">No approved devices</option>
+              </select>
+              <input id="remote-tab-url" type="url" placeholder="https://example.com" maxlength="4096" aria-label="Website URL" required>
+              <button class="primary" type="submit" disabled>Open tab</button>
+            </form>
+            <p id="remote-command-status" class="status-message" role="status" aria-live="polite"></p>
+            <h3 style="margin-top:16px">Send an announcement</h3>
+            <p class="hint">Show a dismissible message for 15 seconds on the active web tab of one or all approved devices.</p>
+            <form id="announcement-form" class="block-form">
+              <select id="announcement-target" aria-label="Announcement recipients" required disabled>
+                <option value="">No approved devices</option>
+              </select>
+              <textarea id="announcement-text" maxlength="1000" placeholder="Message (up to 1000 characters)" aria-label="Announcement message" required></textarea>
+              <button class="primary" type="submit" disabled>Send announcement</button>
+            </form>
+            <p id="announcement-status" class="status-message" role="status" aria-live="polite"></p>
+            <h3 style="margin-top:16px">Maximum web tabs</h3>
+            <p class="hint">A limit of 0 disables the cap. Lowering it closes the oldest inactive HTTP/HTTPS tabs on the selected devices.</p>
+            <form id="tab-limit-form" class="block-form">
+              <select id="tab-limit-target" aria-label="Tab limit devices" required disabled>
+                <option value="">No approved devices</option>
+              </select>
+              <input id="tab-limit-value" type="number" min="0" max="100" step="1" value="0" aria-label="Maximum web tabs; zero disables the limit" required disabled>
+              <button class="primary" type="submit" disabled>Set tab limit</button>
+            </form>
+            <p id="tab-limit-status" class="status-message" role="status" aria-live="polite"></p>
+          </div>
           <div class="screen-grid" id="screen-grid"></div>
         </section>
         <section class="view" id="view-activity">
+          <div class="view-heading">
+            <div><h2>Browsing timeline</h2><p>Recent active-tab visits and estimated time on each site; up to 200 visits per device are retained.</p></div>
+            <button class="secondary" id="export-report" type="button" disabled>Export CSV report</button>
+          </div>
+          <div class="activity-list" id="timeline-list"></div>
           <div class="view-heading"><div><h2>Session activity</h2><p>Current connection and remote rule application status.</p></div></div>
           <div class="activity-list" id="activity-list"></div>
-          <div class="notice">Only the latest tabs and screenshot are stored. Tab titles, URLs, and screenshots may contain sensitive information.</div>
+          <div class="notice">The latest tabs and screenshot plus up to 200 active-tab visits per approved device are stored. Tab titles, URLs, and screenshots may contain sensitive information.</div>
         </section>
         <section class="view" id="view-captures">
           <div class="view-heading">
@@ -202,9 +242,10 @@
           </div>
           <div class="panel" style="margin-top:16px">
             <h3>Saved scenes</h3>
-            <p class="hint">Save these rules as a scene, apply it later, or unapply to restore the previous rules.</p>
+            <p class="hint">Save website rules and optional lesson URLs. Applying a scene opens its URLs on every approved paired device.</p>
             <form id="scene-form" class="block-form">
               <input id="scene-name-input" type="text" maxlength="60" placeholder="Scene name (e.g. Study time)" aria-label="Scene name" required>
+              <textarea id="scene-open-urls" placeholder="Lesson URLs, one per line (HTTP or HTTPS)" aria-label="Lesson URLs"></textarea>
               <button class="primary" type="submit">Save current rules</button>
             </form>
             <p id="scene-status" class="status-message" role="status" aria-live="polite"></p>
@@ -216,10 +257,11 @@
     </div>
   </div>
   <script>
-    const state = { tabs: [], blockedSites: [], scenes: [], devices: [], activeScene: null, lastUpdated: null, screenshotUpdated: null, screenshotTab: null, extensionStatus: [], rulesRevision: 0, appliedRulesRevision: 0 };
+    const state = { tabs: [], timeline: [], blockedSites: [], scenes: [], devices: [], activeScene: null, lastUpdated: null, screenshotUpdated: null, screenshotTab: null, extensionStatus: [], rulesRevision: 0, appliedRulesRevision: 0 };
     const LIVE_REFRESH_INTERVAL_MS = 1000;
     const VIEWER_REQUEST_TIMEOUT_MS = 8000;
     const REMOTE_POLICY_MESSAGE_TYPE = "personal-dashboard:remote-policy";
+    const HIDDEN_DEVICES_STORAGE_KEY = "focus-desk-hidden-devices";
     const viewNames = { screens: "Screens", activity: "Activity", captures: "Screenshots", blocked: "Website rules" };
     let refreshBusy = false;
     let refreshTimer;
@@ -229,7 +271,22 @@
     let lastRulesSignature = null;
     let lastScenesSignature = null;
     let lastDevicesSignature = null;
+    let lastTimelineSignature = null;
     let lastPublishedPolicy = "";
+    const pendingRemoteCommandTargets = new Map();
+    const hiddenDeviceIds = new Set();
+
+    try {
+      const savedHiddenDevices = JSON.parse(localStorage.getItem(HIDDEN_DEVICES_STORAGE_KEY) || "[]");
+      if (!Array.isArray(savedHiddenDevices) || !savedHiddenDevices.every((deviceId) => typeof deviceId === "string")) {
+        throw new Error("Saved hidden-device preferences are invalid.");
+      }
+      savedHiddenDevices.forEach((deviceId) => hiddenDeviceIds.add(deviceId));
+    } catch (error) {
+      const status = document.getElementById("device-status");
+      status.classList.add("error");
+      status.textContent = `Could not load hidden-device preferences: ${error.message}`;
+    }
 
     function updateImageWhenReady(image, url) {
       if (image.dataset.currentUrl === url || image.dataset.pendingUrl === url) return;
@@ -386,11 +443,12 @@
 
     function renderTabs() {
       const grid = document.getElementById("screen-grid");
-      document.getElementById("tab-stat").textContent = String(state.tabs.length);
-      document.getElementById("screen-count").textContent = String(state.tabs.length);
-      const screenshotUrl = canonicalHttpUrl(state.screenshotTab?.url);
-      const screenshotSite = matchingBlockedSite(state.screenshotTab?.url);
-      const tabs = [...state.tabs];
+      const screenshotHidden = hiddenDeviceIds.has(state.screenshotTab?.deviceId);
+      const screenshotUrl = screenshotHidden ? null : canonicalHttpUrl(state.screenshotTab?.url);
+      const screenshotSite = screenshotHidden ? null : matchingBlockedSite(state.screenshotTab?.url);
+      const tabs = state.tabs.filter((tab) => !hiddenDeviceIds.has(tab.deviceId));
+      document.getElementById("tab-stat").textContent = String(tabs.length);
+      document.getElementById("screen-count").textContent = String(tabs.length);
       if (screenshotSite && !tabs.some((tab) => canonicalHttpUrl(tab.url) === screenshotUrl)) {
         tabs.unshift(state.screenshotTab);
       }
@@ -424,12 +482,20 @@
         const card = document.createElement("article");
         card.className = "screen-card";
         card.dataset.tabUrl = tab.url || "";
+        if (typeof tab.deviceId === "string") card.dataset.deviceId = tab.deviceId;
+        if (Number.isInteger(tab.tabId)) card.dataset.tabId = String(tab.tabId);
         const head = document.createElement("div");
         head.className = "screen-card-head";
         const title = document.createElement("div");
         title.className = "screen-title";
         title.textContent = tab.title || "(Untitled tab)";
         head.append(title);
+        if (tab.deviceName) {
+          const deviceName = document.createElement("div");
+          deviceName.className = "screen-card-device";
+          deviceName.textContent = tab.deviceName;
+          head.append(deviceName);
+        }
         const preview = document.createElement("div");
         preview.className = "screen-preview placeholder";
         const safeUrl = safeHttpUrl(tab.url);
@@ -471,6 +537,16 @@
           blockButton.dataset.blockSite = new URL(safeUrl).hostname.toLowerCase().replace(/\.$/, "");
           blockButton.textContent = "Block";
           foot.append(blockButton);
+        }
+        const device = state.devices.find((item) => item.deviceId === tab.deviceId && item.status === "approved");
+        if (device && Number.isInteger(tab.tabId)) {
+          const closeButton = document.createElement("button");
+          closeButton.className = "danger";
+          closeButton.type = "button";
+          closeButton.dataset.closeTab = "true";
+          closeButton.textContent = "Close tab";
+          closeButton.setAttribute("aria-label", `Close tab ${tab.title || tab.url}`);
+          foot.append(closeButton);
         }
         const status = document.createElement("p");
         status.className = "screen-card-status";
@@ -625,43 +701,171 @@
     }
 
     function renderDevices() {
-      const signature = JSON.stringify(state.devices);
-      if (signature === lastDevicesSignature) return;
-      lastDevicesSignature = signature;
-      const list = document.getElementById("device-list");
-      list.replaceChildren();
-      if (!state.devices.length) {
-        const empty = document.createElement("li");
-        empty.textContent = "No extensions have requested access.";
-        list.append(empty);
-        return;
-      }
-      for (const device of state.devices) {
-        const item = document.createElement("li");
-        const label = document.createElement("span");
-        label.textContent = `${device.name || "Personal Dashboard extension"} · ${String(device.deviceId || "").slice(0, 8)} · ${device.status}`;
-        const actions = document.createElement("span");
-        actions.className = "form-row";
-        const button = document.createElement("button");
-        button.type = "button";
-        button.dataset.deviceId = device.deviceId;
-        if (device.status === "pending") {
-          button.className = "primary";
-          button.dataset.deviceAction = "approve";
-          button.textContent = "Approve";
-        } else if (device.status === "approved") {
-          button.className = "danger";
-          button.dataset.deviceAction = "revoke";
-          button.textContent = "Revoke";
-        } else {
-          button.className = "secondary";
-          button.dataset.deviceAction = "remove";
-          button.textContent = "Remove";
+      const signature = JSON.stringify([state.devices, [...hiddenDeviceIds].sort()]);
+      if (signature !== lastDevicesSignature) {
+        lastDevicesSignature = signature;
+        const list = document.getElementById("device-list");
+        list.replaceChildren();
+        if (!state.devices.length) {
+          const empty = document.createElement("li");
+          empty.textContent = "No extensions have requested access.";
+          list.append(empty);
         }
-        actions.append(button);
-        item.append(label, actions);
-        list.append(item);
+        for (const device of state.devices) {
+          const item = document.createElement("li");
+          const label = document.createElement("span");
+          const limitSummary = Number.isInteger(device.maxTabs)
+            ? ` · tab limit ${device.maxTabs === 0 ? "off" : device.maxTabs}`
+            : "";
+          label.textContent = `${device.name || "Personal Dashboard extension"} · ${String(device.deviceId || "").slice(0, 8)} · ${device.status}${limitSummary}`;
+          const actions = document.createElement("span");
+          actions.className = "form-row";
+          const visibilityButton = document.createElement("button");
+          visibilityButton.className = "secondary";
+          visibilityButton.type = "button";
+          visibilityButton.dataset.deviceVisibility = device.deviceId;
+          visibilityButton.textContent = hiddenDeviceIds.has(device.deviceId) ? "Include" : "Exclude";
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.deviceId = device.deviceId;
+          if (device.status === "pending") {
+            button.className = "primary";
+            button.dataset.deviceAction = "approve";
+            button.textContent = "Approve";
+          } else if (device.status === "approved") {
+            button.className = "danger";
+            button.dataset.deviceAction = "revoke";
+            button.textContent = "Revoke";
+          } else {
+            button.className = "secondary";
+            button.dataset.deviceAction = "remove";
+            button.textContent = "Remove";
+          }
+          actions.append(visibilityButton, button);
+          item.append(label, actions);
+          list.append(item);
+        }
       }
+      renderRemoteDeviceOptions();
+      renderRemoteCommandResult();
+    }
+
+    function renderRemoteDeviceOptions() {
+      const select = document.getElementById("remote-tab-device");
+      const form = document.getElementById("remote-open-form");
+      const approved = state.devices.filter((device) => device.status === "approved");
+      const previousSelection = select.value;
+      select.replaceChildren();
+      if (!approved.length) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "No approved devices";
+        select.append(option);
+      } else {
+        for (const device of approved) {
+          const option = document.createElement("option");
+          option.value = device.deviceId;
+          option.textContent = device.name || `Device ${String(device.deviceId).slice(0, 8)}`;
+          select.append(option);
+        }
+        select.value = approved.some((device) => device.deviceId === previousSelection)
+          ? previousSelection
+          : approved[0].deviceId;
+      }
+      select.disabled = approved.length === 0;
+      form.querySelector('button[type="submit"]').disabled = approved.length === 0;
+      document.getElementById("remote-tab-url").disabled = approved.length === 0;
+      const announcementTarget = document.getElementById("announcement-target");
+      const previousTarget = announcementTarget.value;
+      announcementTarget.replaceChildren();
+      if (!approved.length) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "No approved devices";
+        announcementTarget.append(option);
+      } else {
+        const allOption = document.createElement("option");
+        allOption.value = "all";
+        allOption.textContent = "All approved devices";
+        announcementTarget.append(allOption);
+        for (const device of approved) {
+          const option = document.createElement("option");
+          option.value = device.deviceId;
+          option.textContent = device.name || `Device ${String(device.deviceId).slice(0, 8)}`;
+          announcementTarget.append(option);
+        }
+        announcementTarget.value = approved.some((device) => device.deviceId === previousTarget)
+          ? previousTarget
+          : "all";
+      }
+      announcementTarget.disabled = approved.length === 0;
+      document.getElementById("announcement-text").disabled = approved.length === 0;
+      document.querySelector('#announcement-form button[type="submit"]').disabled = approved.length === 0;
+      const tabLimitTarget = document.getElementById("tab-limit-target");
+      const previousLimitTarget = tabLimitTarget.value;
+      tabLimitTarget.replaceChildren();
+      if (!approved.length) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "No approved devices";
+        tabLimitTarget.append(option);
+      } else {
+        const allOption = document.createElement("option");
+        allOption.value = "all";
+        allOption.textContent = "All approved devices";
+        tabLimitTarget.append(allOption);
+        for (const device of approved) {
+          const option = document.createElement("option");
+          option.value = device.deviceId;
+          option.textContent = device.name || `Device ${String(device.deviceId).slice(0, 8)}`;
+          tabLimitTarget.append(option);
+        }
+        tabLimitTarget.value = approved.some((device) => device.deviceId === previousLimitTarget)
+          ? previousLimitTarget
+          : "all";
+      }
+      tabLimitTarget.disabled = approved.length === 0;
+      document.getElementById("tab-limit-value").disabled = approved.length === 0;
+      document.querySelector('#tab-limit-form button[type="submit"]').disabled = approved.length === 0;
+    }
+
+    function renderRemoteCommandResult() {
+      const results = state.devices
+        .flatMap((device) => Array.isArray(device.commandResults) ? device.commandResults : []);
+      for (const [commandId, statusElementId] of pendingRemoteCommandTargets) {
+        const result = results.find((item) => item.id === commandId);
+        if (!result) continue;
+        const status = document.getElementById(statusElementId);
+        status.classList.toggle("error", result.status === "error");
+        const actionName = result.action === "open_tab"
+          ? "Open tab"
+          : result.action === "close_tab"
+            ? "Close tab"
+            : result.action === "set_tab_limit"
+              ? "Tab limit"
+              : "Announcement";
+        status.textContent = result.status === "done"
+          ? `${actionName} completed on the paired device.`
+          : `${actionName} failed: ${result.error || "Unknown error"}`;
+        if (result.status === "error") {
+          const closeButton = [...document.querySelectorAll("button[data-command-id]")]
+            .find((button) => button.dataset.commandId === commandId);
+          if (closeButton) {
+            closeButton.disabled = false;
+            delete closeButton.dataset.commandId;
+          }
+        }
+        pendingRemoteCommandTargets.delete(commandId);
+      }
+    }
+
+    async function queueRemoteCommand(deviceId, command, statusElementId = "remote-command-status") {
+      const result = await api(`/extension/devices/${encodeURIComponent(deviceId)}/commands`, {
+        method: "POST",
+        body: JSON.stringify(command)
+      });
+      pendingRemoteCommandTargets.set(result.commandId, statusElementId);
+      return result;
     }
 
     function renderScenes() {
@@ -678,7 +882,7 @@
       for (const scene of state.scenes) {
         const item = document.createElement("li");
         const label = document.createElement("span");
-        label.textContent = `${scene.name} (${scene.blockedSites.length})`;
+        label.textContent = `${scene.name} (${scene.blockedSites.length} rules, ${scene.openUrls?.length || 0} lesson tabs)`;
         const actions = document.createElement("span");
         actions.className = "form-row";
         const apply = document.createElement("button");
@@ -756,6 +960,108 @@
       }
     }
 
+    function formatVisitDuration(seconds) {
+      const totalSeconds = Math.max(0, Math.floor(Number(seconds) || 0));
+      const minutes = Math.floor(totalSeconds / 60);
+      const remainder = totalSeconds % 60;
+      return minutes ? `${minutes}m ${remainder}s` : `${remainder}s`;
+    }
+
+    function renderTimeline() {
+      const timeline = Array.isArray(state.timeline)
+        ? state.timeline.filter((visit) => !hiddenDeviceIds.has(visit.deviceId))
+        : [];
+      document.getElementById("export-report").disabled = timeline.length === 0;
+      const signature = JSON.stringify(timeline);
+      if (signature === lastTimelineSignature) return;
+      lastTimelineSignature = signature;
+      const list = document.getElementById("timeline-list");
+      list.replaceChildren();
+      if (!timeline.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "Browsing history will appear after the extension reports an active tab.";
+        list.append(empty);
+        return;
+      }
+      for (const visit of timeline) {
+        const row = document.createElement("article");
+        row.className = "activity-item";
+        const icon = document.createElement("div");
+        icon.className = "activity-mark";
+        icon.textContent = visit.isCurrent ? "●" : "↳";
+        const content = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = visit.title || visit.url || "Untitled page";
+        const details = document.createElement("div");
+        details.className = "activity-time";
+        const url = safeHttpUrl(visit.url);
+        const host = url ? new URL(url).hostname : "";
+        const start = visit.startedAt ? new Date(visit.startedAt).toLocaleString() : "";
+        const duration = formatVisitDuration(visit.durationSeconds);
+        details.textContent = [
+          visit.deviceName,
+          host,
+          visit.isCurrent ? `In progress · ${duration}` : duration,
+          start
+        ].filter(Boolean).join(" · ");
+        content.append(title, details);
+        row.append(icon, content);
+        list.append(row);
+      }
+    }
+
+    function setDeviceExcluded(deviceId, excluded) {
+      if (excluded) hiddenDeviceIds.add(deviceId);
+      else hiddenDeviceIds.delete(deviceId);
+      try {
+        localStorage.setItem(HIDDEN_DEVICES_STORAGE_KEY, JSON.stringify([...hiddenDeviceIds]));
+      } catch (error) {
+        if (excluded) hiddenDeviceIds.delete(deviceId);
+        else hiddenDeviceIds.add(deviceId);
+        const status = document.getElementById("device-status");
+        status.classList.add("error");
+        status.textContent = `Could not save device visibility: ${error.message}`;
+        return;
+      }
+      const status = document.getElementById("device-status");
+      status.classList.remove("error");
+      status.textContent = excluded
+        ? "Device hidden from Screens and the browsing timeline in this viewer."
+        : "Device included in Screens and the browsing timeline.";
+      renderTabs();
+      renderTimeline();
+      renderDevices();
+    }
+
+    function csvCell(value) {
+      const text = String(value ?? "");
+      const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+      return `"${safeText.replace(/"/g, '""')}"`;
+    }
+
+    function exportTimelineReport() {
+      const rows = [
+        ["Device", "Page title", "URL", "Started", "Ended", "Duration seconds", "Status"],
+        ...state.timeline.map((visit) => [
+          visit.deviceName,
+          visit.title,
+          visit.url,
+          visit.startedAt,
+          visit.endedAt || "",
+          visit.durationSeconds,
+          visit.isCurrent ? "In progress" : "Complete"
+        ])
+      ];
+      const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+      const objectUrl = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `browsing-report-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+    }
+
     function renderConnection() {
       const device = state.devices.find((item) => item.status === "approved");
       const lastSeen = device?.lastSeen ? Date.parse(device.lastSeen) : 0;
@@ -778,6 +1084,7 @@
         const data = await api("/data");
         Object.assign(state, data);
         state.tabs = Array.isArray(data.tabs) ? data.tabs : [];
+        state.timeline = Array.isArray(data.timeline) ? data.timeline : [];
         state.blockedSites = Array.isArray(data.blockedSites) ? data.blockedSites : [];
         state.scenes = Array.isArray(data.scenes) ? data.scenes : [];
         state.devices = Array.isArray(data.devices) ? data.devices : [];
@@ -787,7 +1094,9 @@
         renderScreenshot();
         renderRules();
         renderActivity();
+        renderTimeline();
         renderConnection();
+        renderDevices();
       } catch (error) {
         document.getElementById("connection-text").textContent = error.message || "Viewer connection failed";
       } finally {
@@ -873,7 +1182,9 @@
       renderScreenshot();
       renderRules();
       document.getElementById("scene-status").textContent = action === "apply"
-        ? "Scene applied. The extension is updating now."
+        ? result.queuedTabs
+          ? `Scene applied. Queued ${result.queuedTabs} lesson tab${result.queuedTabs === 1 ? "" : "s"} across approved devices.`
+          : "Scene applied. The extension is updating now."
         : action === "unapply"
           ? "Scene unapplied. Previous rules are being restored now."
           : action === "delete"
@@ -884,6 +1195,7 @@
 
     document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => switchView(button.dataset.view)));
     document.getElementById("refresh").addEventListener("click", refresh);
+    document.getElementById("export-report").addEventListener("click", exportTimelineReport);
     document.addEventListener("visibilitychange", scheduleLiveRefresh);
     document.getElementById("block-form").addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -910,6 +1222,31 @@
       if (button.isConnected) button.disabled = false;
     });
     document.getElementById("screen-grid").addEventListener("click", async (event) => {
+      const closeButton = event.target.closest("button[data-close-tab]");
+      if (closeButton) {
+        const card = closeButton.closest(".screen-card");
+        const status = card?.querySelector(".screen-card-status");
+        const deviceId = card?.dataset.deviceId;
+        const tabId = Number(card?.dataset.tabId);
+        if (!deviceId || !Number.isInteger(tabId)) return;
+        closeButton.disabled = true;
+        try {
+          const command = await queueRemoteCommand(deviceId, {
+            action: "close_tab",
+            tabId,
+            url: card.dataset.tabUrl
+          });
+          closeButton.dataset.commandId = command.commandId;
+          renderRemoteCommandResult();
+          status.textContent = "Close command queued; waiting for the paired extension.";
+          document.getElementById("remote-command-status").textContent = "Close command queued; waiting for the paired extension.";
+        } catch (error) {
+          status.classList.add("error");
+          status.textContent = error.message;
+          closeButton.disabled = false;
+        }
+        return;
+      }
       const button = event.target.closest("button[data-block-site], button[data-unblock]");
       if (!button) return;
       const site = button.dataset.blockSite || button.dataset.unblock;
@@ -928,6 +1265,117 @@
             ? `Blocked ${site}. The extension is applying this now.`
             : `Unblocked ${site}. The extension is restoring matching tabs.`;
         }
+      }
+    });
+    document.getElementById("remote-open-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const deviceId = document.getElementById("remote-tab-device").value;
+      const input = document.getElementById("remote-tab-url");
+      const status = document.getElementById("remote-command-status");
+      const url = safeHttpUrl(input.value.trim());
+      const button = form.querySelector('button[type="submit"]');
+      status.classList.remove("error");
+      if (!deviceId || !url) {
+        status.classList.add("error");
+        status.textContent = "Choose an approved device and enter a valid HTTP or HTTPS URL.";
+        return;
+      }
+      button.disabled = true;
+      try {
+        await queueRemoteCommand(deviceId, { action: "open_tab", url });
+        input.value = "";
+        status.textContent = "Open command queued; waiting for the paired extension.";
+      } catch (error) {
+        status.classList.add("error");
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    document.getElementById("announcement-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const target = document.getElementById("announcement-target").value;
+      const textInput = document.getElementById("announcement-text");
+      const status = document.getElementById("announcement-status");
+      const approved = state.devices.filter((device) => device.status === "approved");
+      const recipients = target === "all"
+        ? approved.map((device) => device.deviceId)
+        : approved.filter((device) => device.deviceId === target).map((device) => device.deviceId);
+      const text = textInput.value.trim();
+      const button = form.querySelector('button[type="submit"]');
+      status.classList.remove("error");
+      if (!recipients.length || !text || text.length > 1000) {
+        status.classList.add("error");
+        status.textContent = "Choose an approved device and enter a message of 1 to 1000 characters.";
+        return;
+      }
+      button.disabled = true;
+      let queued = 0;
+      const errors = [];
+      try {
+        for (const deviceId of recipients) {
+          try {
+            await queueRemoteCommand(deviceId, { action: "announce", text }, "announcement-status");
+            queued++;
+          } catch (error) {
+            errors.push(error.message);
+          }
+        }
+        status.textContent = queued
+          ? `Announcement queued for ${queued} of ${recipients.length} device${recipients.length === 1 ? "" : "s"}.`
+          : "Announcement could not be queued.";
+        if (queued) {
+          textInput.value = "";
+        }
+        if (errors.length) {
+          status.classList.add("error");
+          status.textContent += ` ${errors.join(" ")}`;
+        }
+      } finally {
+        button.disabled = state.devices.every((device) => device.status !== "approved");
+      }
+    });
+    document.getElementById("tab-limit-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const target = document.getElementById("tab-limit-target").value;
+      const input = document.getElementById("tab-limit-value");
+      const status = document.getElementById("tab-limit-status");
+      const maxTabs = Number(input.value);
+      const approved = state.devices.filter((device) => device.status === "approved");
+      const recipients = target === "all"
+        ? approved.map((device) => device.deviceId)
+        : approved.filter((device) => device.deviceId === target).map((device) => device.deviceId);
+      const button = form.querySelector('button[type="submit"]');
+      status.classList.remove("error");
+      if (!recipients.length || !Number.isInteger(maxTabs) || maxTabs < 0 || maxTabs > 100) {
+        status.classList.add("error");
+        status.textContent = "Choose approved devices and set a whole-number limit from 0 to 100.";
+        return;
+      }
+      button.disabled = true;
+      let queued = 0;
+      const errors = [];
+      try {
+        for (const deviceId of recipients) {
+          try {
+            await queueRemoteCommand(deviceId, { action: "set_tab_limit", maxTabs }, "tab-limit-status");
+            queued++;
+          } catch (error) {
+            errors.push(error.message);
+          }
+        }
+        status.textContent = queued
+          ? `Tab limit queued for ${queued} of ${recipients.length} device${recipients.length === 1 ? "" : "s"}.`
+          : "Tab limit could not be queued.";
+        if (errors.length) {
+          status.classList.add("error");
+          status.textContent += ` ${errors.join(" ")}`;
+        }
+      } finally {
+        button.disabled = state.devices.every((device) => device.status !== "approved");
       }
     });
     document.getElementById("capture-image").addEventListener("click", async (event) => {
@@ -955,11 +1403,18 @@
     document.getElementById("scene-form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const input = document.getElementById("scene-name-input");
+      const urlsInput = document.getElementById("scene-open-urls");
       const status = document.getElementById("scene-status");
       status.classList.remove("error");
       try {
-        await sceneAction("save", { name: input.value.trim(), blockedSites: state.blockedSites });
+        const openUrls = urlsInput.value.split(/\r?\n/).map((url) => url.trim()).filter(Boolean);
+        await sceneAction("save", {
+          name: input.value.trim(),
+          blockedSites: state.blockedSites,
+          openUrls
+        });
         input.value = "";
+        urlsInput.value = "";
       } catch (error) {
         status.classList.add("error");
         status.textContent = error.message;
@@ -975,14 +1430,23 @@
       if (!action) return;
       const status = document.getElementById("scene-status");
       status.classList.remove("error");
+      button.disabled = true;
       try {
         await sceneAction(action, values);
       } catch (error) {
         status.classList.add("error");
         status.textContent = error.message;
+      } finally {
+        if (button.isConnected) button.disabled = false;
       }
     });
     document.getElementById("device-list").addEventListener("click", async (event) => {
+      const visibilityButton = event.target.closest("button[data-device-visibility]");
+      if (visibilityButton) {
+        const deviceId = visibilityButton.dataset.deviceVisibility;
+        setDeviceExcluded(deviceId, !hiddenDeviceIds.has(deviceId));
+        return;
+      }
       const button = event.target.closest("button[data-device-action]");
       if (!button) return;
       const status = document.getElementById("device-status");
