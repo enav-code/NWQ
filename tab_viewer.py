@@ -96,6 +96,10 @@ def validate_blocked_sites(payload):
         if not isinstance(site, str):
             raise ValueError("Blocked-site entries must be strings.")
         value = site.strip()
+        if value == "*":
+            if "*" not in sites:
+                sites.append("*")
+            continue
         if value.lower().startswith("file://"):
             parsed = urlsplit(value)
             if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost") or not parsed.path:

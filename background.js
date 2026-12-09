@@ -7,6 +7,7 @@ const SCREENSHOT_ENDPOINT = `${REMOTE_BASE_URL}/capture`;
 const PAIR_REQUEST_ENDPOINT = `${REMOTE_BASE_URL}/extension/pair/request`;
 const PAIR_STATUS_ENDPOINT = `${REMOTE_BASE_URL}/extension/pair/status`;
 const SCREENSHOT_RETRY_BASE_MS = 250;
+const SCREENSHOT_INTERVAL_MS = 100;
 const TAB_SYNC_DEBOUNCE_MS = 250;
 const MAX_CAPTURE_BYTES = 8_000_000;
 const BLOCK_RULE_ID_START = 10000;
@@ -25,6 +26,7 @@ let localBlockedSitesCache = [];
 let remoteBlockedSitesCache = [];
 let lastAppliedRemoteRulesRevision = -1;
 let screenshotTimer;
+let screenshotPollingTimer;
 let screenshotInProgress = false;
 let screenshotCaptureQueued = false;
 let screenshotRetryCount = 0;
@@ -79,6 +81,7 @@ async function resolveRemoteDeviceCredentials() {
   } = await chrome.storage.local.get([
     "remoteDeviceId",
     "remoteDeviceToken",
+    "remotePairStatus",
     "remotePairCheckAfter"
   ]);
   if (remoteDeviceToken && remoteDeviceId) {
@@ -264,6 +267,9 @@ function normalizeBlockedSites(sites) {
       throw new Error("The viewer returned an invalid blocked-site entry.");
     }
     const value = site.trim();
+    if (value === "*") {
+      return "*";
+    }
     if (value.toLowerCase().startsWith("file://")) {
       const fileUrl = new URL(value);
       if (fileUrl.protocol !== "file:" || (fileUrl.hostname && fileUrl.hostname !== "localhost")
@@ -311,7 +317,22 @@ function matchesBlockedSite(value, sites) {
     return false;
   }
 
-  return sites.some((site) => {
+  const exceptions = sites.filter((site) => site !== "*");
+  if (sites.includes("*")) {
+    return !exceptions.some((site) => {
+      if (site.startsWith("file://")) {
+        url.hash = "";
+        return url.protocol === "file:" && url.href === site;
+      }
+      if (site.startsWith("ftp://")) {
+        return url.protocol === "ftp:" && `${url.protocol}//${url.host}` === site;
+      }
+      return (url.protocol === "http:" || url.protocol === "https:")
+        && isMatchingDomain(url.hostname, site);
+    });
+  }
+
+  return exceptions.some((site) => {
     if (site.startsWith("file://")) {
       url.hash = "";
       return url.protocol === "file:" && url.href === site;
@@ -447,10 +468,14 @@ function installBlockRules(entries) {
       || await chrome.declarativeNetRequest.getDynamicRules();
     const managedRules = currentRules.filter((rule) => rule.id >= BLOCK_RULE_ID_START
       && rule.id < BLOCK_RULE_ID_START + MAX_BLOCKED_SITES);
-    const desiredDomains = [...new Set(entries.filter((site) => !site.includes("://")))];
+    const blockAllExcept = entries.includes("*");
+    const desiredDomains = [...new Set(entries.filter((site) => site !== "*" && !site.includes("://")))];
+    const wildcardRule = managedRules.find((rule) => rule.condition.regexFilter);
     const existingByDomain = new Map(managedRules.flatMap((rule) =>
       (rule.condition.requestDomains || []).map((domain) => [domain, rule])));
-    const retainedDomains = new Set(desiredDomains.filter((domain) => existingByDomain.has(domain)));
+    const retainedDomains = new Set(blockAllExcept
+      ? []
+      : desiredDomains.filter((domain) => existingByDomain.has(domain)));
     const removeRuleIds = managedRules
       .filter((rule) => !(rule.condition.requestDomains || [])
         .some((domain) => retainedDomains.has(domain)))
@@ -459,8 +484,30 @@ function installBlockRules(entries) {
       .filter((rule) => !removeRuleIds.includes(rule.id))
       .map((rule) => rule.id));
     const addRules = [];
+    if (blockAllExcept) {
+      let wildcardId = BLOCK_RULE_ID_START;
+      while (usedIds.has(wildcardId) && wildcardId < BLOCK_RULE_ID_START + MAX_BLOCKED_SITES) wildcardId += 1;
+      if (wildcardId >= BLOCK_RULE_ID_START + MAX_BLOCKED_SITES) {
+        throw new Error("No dynamic rule IDs remain for the saved blocklist.");
+      }
+      usedIds.add(wildcardId);
+      addRules.push({
+        id: wildcardId,
+        priority: 1,
+        action: {
+          type: "redirect",
+          redirect: { extensionPath: "/blocked.html" }
+        },
+        condition: {
+          regexFilter: "^[a-z][a-z0-9+.-]*://",
+          excludedRequestDomains: desiredDomains,
+          resourceTypes: ["main_frame"]
+        }
+      });
+    }
+
     for (const domain of desiredDomains) {
-      if (retainedDomains.has(domain)) continue;
+      if (blockAllExcept || retainedDomains.has(domain)) continue;
       let id = BLOCK_RULE_ID_START;
       while (usedIds.has(id) && id < BLOCK_RULE_ID_START + MAX_BLOCKED_SITES) id += 1;
       if (id >= BLOCK_RULE_ID_START + MAX_BLOCKED_SITES) {
@@ -838,8 +885,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: "Invalid remote policy update." });
       return false;
     }
-    getRemoteDeviceCredentials()
-      .then(() => applyRemotePolicy(message.blockedSites, message.rulesRevision))
+    applyRemotePolicy(message.blockedSites, message.rulesRevision)
       .then(sendResponse)
       .catch((error) => {
         const detail = error?.message || "Could not apply remote website rules.";
@@ -1014,7 +1060,13 @@ async function captureAndSendScreenshot() {
       format: "jpeg",
       quality: 60
     });
-    const imageBytes = Math.floor((image.length - image.indexOf(",") - 1) * 0.75);
+    const commaIndex = image.indexOf(",");
+    if (!image.startsWith("data:image/jpeg;base64,") || commaIndex < 0) {
+      throw new Error("Capture returned an invalid JPEG image.");
+    }
+    const base64Data = image.slice(commaIndex + 1).replace(/\s/g, "");
+    const padding = base64Data.endsWith("==") ? 2 : base64Data.endsWith("=") ? 1 : 0;
+    const imageBytes = Math.max(0, Math.floor(base64Data.length * 0.75) - padding);
     if (imageBytes > MAX_CAPTURE_BYTES) {
       throw new Error("Capture skipped: the screenshot is too large.");
     }
@@ -1094,6 +1146,20 @@ function startScreenshotSync() {
   return captureAndSendScreenshot();
 }
 
+function ensureScreenshotPolling() {
+  if (screenshotPollingTimer !== undefined) {
+    clearInterval(screenshotPollingTimer);
+  }
+  screenshotPollingTimer = setInterval(() => {
+    captureAndSendScreenshot();
+  }, SCREENSHOT_INTERVAL_MS);
+  startScreenshotSync();
+}
+
+function handleTabOpened() {
+  startScreenshotSync();
+}
+
 function handleTabActivated(activeInfo) {
   runAutoSync();
   startScreenshotSync();
@@ -1116,13 +1182,13 @@ chrome.runtime.onInstalled.addListener(() => {
   ensureAutoSyncAlarm();
   runAutoSync();
   closeScreenshotMonitorTabs();
-  startScreenshotSync();
+  ensureScreenshotPolling();
 });
 chrome.runtime.onStartup.addListener(() => {
   ensureAutoSyncAlarm();
   runAutoSync();
   closeScreenshotMonitorTabs();
-  startScreenshotSync();
+  ensureScreenshotPolling();
 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "automatic-tab-sync") {
@@ -1132,6 +1198,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 chrome.tabs.onActivated.addListener(handleTabActivated);
+chrome.tabs.onCreated.addListener(handleTabOpened);
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url && isBlockableTabUrl(changeInfo.url)) {
     redirectBlockedNonWebTab(tabId, changeInfo.url);
@@ -1149,4 +1216,4 @@ injectPolicyPollerIntoOpenTabs();
 syncBlockedSites();
 requestRemotePolicySync();
 closeScreenshotMonitorTabs();
-startScreenshotSync();
+ensureScreenshotPolling();

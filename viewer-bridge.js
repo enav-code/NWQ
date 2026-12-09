@@ -52,7 +52,7 @@ function handleRemoteViewerMessage(event) {
       || !Number.isSafeInteger(message.rulesRevision)
       || message.rulesRevision < 0
       || message.blockedSites.length > 500
-      || !message.blockedSites.every((site) => typeof site === "string")) {
+      || !message.blockedSites.every((site) => typeof site === "string" && (site === "*" || site.length <= 4096))) {
     return;
   }
 
@@ -60,6 +60,10 @@ function handleRemoteViewerMessage(event) {
     type: POLICY_MESSAGE_TYPE,
     blockedSites: message.blockedSites,
     rulesRevision: message.rulesRevision
+  }).then((response) => {
+    if (response?.ok === false) {
+      console.warn("Could not apply updated viewer rules:", response.error || "Unknown error");
+    }
   }).catch((error) => {
     console.warn("Could not send updated viewer rules to the extension:", error?.message || "Unknown error");
   });

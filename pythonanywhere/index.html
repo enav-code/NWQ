@@ -65,8 +65,8 @@
     .screen-card { min-width: 0; overflow: hidden; }
     .screen-card-head, .screen-card-foot { padding: 10px 12px; }
     .screen-title { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .screen-preview { align-items: center; aspect-ratio: 16 / 9; background: #e9eef3; color: var(--muted); display: flex; justify-content: center; overflow: hidden; }
-    .screen-preview img { height: 100%; object-fit: cover; width: 100%; }
+    .screen-preview { align-items: center; aspect-ratio: 16 / 9; background: #e9eef3; color: var(--muted); display: flex; justify-content: center; overflow: hidden; position: relative; }
+    .screen-preview img { height: 100%; object-fit: cover; width: 100%; opacity: 1; transition: opacity 280ms ease; }
     .screen-preview.placeholder { padding: 18px; text-align: center; }
     .blocked-preview { align-items: center; background: #fff3f1; color: var(--red); flex-direction: column; gap: 8px; padding: 18px; text-align: center; }
     .blocked-preview strong { font-size: 15px; }
@@ -85,8 +85,8 @@
     .notice { background: #eef5fb; border: 1px solid #d5e5f2; border-radius: 8px; color: #40596e; font-size: 13px; margin-top: 16px; padding: 12px 14px; }
     .capture-panel { overflow: hidden; }
     .capture-heading { align-items: center; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; padding: 14px 16px; }
-    .capture-image { align-items: center; background: #e8edf2; display: flex; height: min(70vh, 760px); justify-content: center; min-height: 180px; }
-    .capture-image img { display: block; height: 100%; object-fit: contain; width: 100%; }
+    .capture-image { align-items: center; background: #e8edf2; display: flex; height: min(70vh, 760px); justify-content: center; min-height: 180px; position: relative; }
+    .capture-image img { display: block; height: 100%; object-fit: contain; width: 100%; opacity: 1; transition: opacity 280ms ease; }
     .capture-image .blocked-preview { height: 100%; width: 100%; }
     .capture-meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; padding: 11px 16px; }
     .capture-meta.error { color: var(--red); }
@@ -165,7 +165,10 @@
         <section class="view" id="view-captures">
           <div class="view-heading">
             <div><h2>Latest screenshot</h2><p>The extension captures the visible browser tab only.</p></div>
-            <button class="primary" id="block-captured-site" type="button" disabled>Block this website</button>
+            <div class="view-actions">
+              <button class="primary" id="block-captured-site" type="button" disabled>Block this website</button>
+              <button class="secondary" id="block-all-except-captured" type="button" disabled>Block all except this</button>
+            </div>
           </div>
           <div class="capture-panel">
             <div class="capture-heading"><h3 id="capture-title">Waiting for a screenshot</h3><span class="muted">Auto-refreshing</span></div>
@@ -227,6 +230,56 @@
     let lastScenesSignature = null;
     let lastDevicesSignature = null;
     let lastPublishedPolicy = "";
+
+    function updateImageWhenReady(image, url) {
+      if (image.dataset.currentUrl === url || image.dataset.pendingUrl === url) return;
+      image.dataset.pendingUrl = url;
+      const preloader = new Image();
+      preloader.onload = () => {
+        if (image.dataset.pendingUrl !== url) return;
+        delete image.dataset.pendingUrl;
+        const elapsed = Date.now() - Number(image.dataset.lastSwapAt || 0);
+        const apply = () => {
+          if (image.dataset.currentUrl === url) return;
+          image.src = url;
+          const replacement = image.cloneNode(true);
+          if (image.id) {
+            replacement.id = image.id;
+            image.removeAttribute("id");
+          } else {
+            replacement.removeAttribute("id");
+          }
+          replacement.dataset.currentUrl = url;
+          replacement.dataset.lastSwapAt = String(Date.now());
+          delete replacement.dataset.pendingUrl;
+          replacement.style.position = "absolute";
+          replacement.style.inset = "0";
+          replacement.style.height = "100%";
+          replacement.style.width = "100%";
+          replacement.style.opacity = "0";
+          replacement.style.zIndex = "1";
+          replacement.src = url;
+          image.parentElement.append(replacement);
+          image.dataset.lastSwapAt = String(Date.now());
+          requestAnimationFrame(() => {
+            replacement.style.opacity = "1";
+          });
+          setTimeout(() => {
+            if (replacement.isConnected) image.remove();
+          }, 300);
+        };
+        if (elapsed < 300) {
+          clearTimeout(image._screenshotTransitionTimer);
+          image._screenshotTransitionTimer = setTimeout(apply, 300 - elapsed);
+        } else {
+          apply();
+        }
+      };
+      preloader.onerror = () => {
+        if (image.dataset.pendingUrl === url) delete image.dataset.pendingUrl;
+      };
+      preloader.src = url;
+    }
     let lastActivityKey = "";
 
     async function api(path, options = {}) {
@@ -354,7 +407,7 @@
         const screenshot = screenshotCard?.querySelector(".screen-preview img");
         if (screenshot && screenshot.dataset.captureKey !== state.screenshotUpdated) {
           screenshot.dataset.captureKey = state.screenshotUpdated;
-          screenshot.src = `/latest-screenshot?t=${encodeURIComponent(state.screenshotUpdated)}`;
+          updateImageWhenReady(screenshot, `/latest-screenshot?t=${encodeURIComponent(state.screenshotUpdated)}`);
         }
         return;
       }
@@ -391,7 +444,7 @@
         } else if (isLatestScreenshot) {
           preview.classList.remove("placeholder");
           const image = document.createElement("img");
-          image.src = `/latest-screenshot?t=${encodeURIComponent(state.screenshotUpdated)}`;
+          updateImageWhenReady(image, `/latest-screenshot?t=${encodeURIComponent(state.screenshotUpdated)}`);
           image.dataset.captureKey = state.screenshotUpdated;
           image.alt = `Latest visible-tab screenshot of ${tab.title || tab.url}`;
           preview.append(image);
@@ -434,6 +487,10 @@
       const image = document.getElementById("capture-image");
       const meta = document.getElementById("capture-meta");
       const button = document.getElementById("block-captured-site");
+      const allowlistButton = document.getElementById("block-all-except-captured");
+      if (allowlistButton) {
+        allowlistButton.disabled = button.disabled;
+      }
       const tab = state.screenshotTab || {};
       const blockedSite = matchingBlockedSite(tab.url);
       if (blockedSite) {
@@ -450,6 +507,7 @@
         button.disabled = false;
         button.textContent = "Unblock website";
         button.dataset.site = blockedSite;
+        if (allowlistButton) allowlistButton.disabled = true;
         document.getElementById("screenshot-stat").textContent = "Blocked";
         document.getElementById("screenshot-time").textContent = state.screenshotUpdated || "Website is blocked";
         lastScreenshot = state.screenshotUpdated || null;
@@ -469,6 +527,7 @@
         button.disabled = true;
         button.textContent = "Block this website";
         delete button.dataset.site;
+        if (allowlistButton) allowlistButton.disabled = true;
         document.getElementById("screenshot-stat").textContent = "Waiting";
         document.getElementById("screenshot-time").textContent = "No screenshot yet";
         lastScreenshot = null;
@@ -482,6 +541,10 @@
         button.disabled = !host;
         button.dataset.site = matchingBlockedSite(tab.url) || host.toLowerCase().replace(/\.$/, "");
         button.textContent = "Block this website";
+        if (allowlistButton) {
+          allowlistButton.disabled = !host || state.blockedSites.includes("*");
+          allowlistButton.dataset.site = button.dataset.site;
+        }
       } catch {
         button.disabled = true;
         delete button.dataset.site;
@@ -492,7 +555,7 @@
         screenshotImage = document.createElement("img");
         screenshotImage.alt = "Latest screenshot from the connected extension";
         image.replaceChildren(screenshotImage);
-        screenshotImage.src = `/latest-screenshot?t=${encodeURIComponent(screenshotKey)}`;
+        updateImageWhenReady(screenshotImage, `/latest-screenshot?t=${encodeURIComponent(screenshotKey)}`);
         lastScreenshot = screenshotKey;
       }
     }
@@ -525,7 +588,7 @@
         for (const site of state.blockedSites) {
           const item = document.createElement("li");
           const label = document.createElement("span");
-          label.textContent = site;
+          label.textContent = site === "*" ? "Block all websites (allowlist mode)" : site;
           const button = document.createElement("button");
           button.className = "danger";
           button.type = "button";
@@ -755,6 +818,20 @@
       return result;
     }
 
+    async function blockAllExcept(site, status) {
+      if (!site) return;
+      status?.classList.remove("error");
+      try {
+        await saveRules(["*", site]);
+        if (status) status.textContent = `Blocking all websites except ${site}. The extension is applying this now.`;
+      } catch (error) {
+        if (status) {
+          status.classList.add("error");
+          status.textContent = error.message;
+        }
+      }
+    }
+
     async function changeSiteRule(site, shouldBlock, status) {
       status?.classList.remove("error");
       try {
@@ -766,7 +843,9 @@
         }
         const nextSites = shouldBlock
           ? [...state.blockedSites, site]
-          : state.blockedSites.filter((entry) => entry !== site);
+          : state.blockedSites.includes("*")
+            ? []
+            : state.blockedSites.filter((entry) => entry !== site);
         await saveRules(nextSites);
         if (status) {
           status.textContent = shouldBlock
@@ -865,6 +944,13 @@
       event.currentTarget.disabled = true;
       await changeSiteRule(site, shouldBlock, document.getElementById("capture-meta"));
       if (event.currentTarget.isConnected) event.currentTarget.disabled = false;
+    });
+    document.getElementById("block-all-except-captured").addEventListener("click", async (event) => {
+      const site = event.currentTarget.dataset.site;
+      if (!site) return;
+      event.currentTarget.disabled = true;
+      await blockAllExcept(site, document.getElementById("capture-meta"));
+      if (event.currentTarget.isConnected) event.currentTarget.disabled = state.blockedSites.includes("*");
     });
     document.getElementById("scene-form").addEventListener("submit", async (event) => {
       event.preventDefault();

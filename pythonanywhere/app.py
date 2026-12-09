@@ -83,6 +83,10 @@ def _validate_blocked_sites(payload):
         if not isinstance(raw_site, str):
             raise ValueError("Blocked-site entries must be strings.")
         value = raw_site.strip()
+        if value == "*":
+            if "*" not in sites:
+                sites.append("*")
+            continue
         if value.lower().startswith("file://"):
             parsed = urlsplit(value)
             if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost") or not parsed.path:
@@ -545,12 +549,20 @@ def create_app():
                 state = load_state()
                 devices = state["devices"]
                 cutoff = datetime.now(timezone.utc).timestamp() - PAIRING_REQUEST_TTL_SECONDS
-                devices[:] = [
-                    item
-                    for item in devices
-                    if item.get("status") != "pending"
-                    or datetime.fromisoformat(item.get("requestedAt", "")).timestamp() >= cutoff
-                ]
+                retained_devices = []
+                for item in devices:
+                    if item.get("status") != "pending":
+                        retained_devices.append(item)
+                        continue
+                    try:
+                        requested_at = datetime.fromisoformat(item.get("requestedAt", ""))
+                        if requested_at.tzinfo is None:
+                            requested_at = requested_at.replace(tzinfo=timezone.utc)
+                        if requested_at.timestamp() >= cutoff:
+                            retained_devices.append(item)
+                    except (TypeError, ValueError):
+                        continue
+                devices[:] = retained_devices
                 device = next(
                     (item for item in devices if item.get("deviceId") == device_id),
                     None,
